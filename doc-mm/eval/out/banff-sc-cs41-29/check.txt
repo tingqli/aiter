@@ -1,0 +1,15 @@
+repo    /sgl-workspace/aiter (1d014121b, tmp/mega-gfx942-hybrid-eval)
+out     /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29
+gpus    8 x gfx942, CU_NUM=304
+rocm    7.2.0
+flydsl  053: 0.5.3  040: 0.5.0
+ok    8 gfx942 GPUs
+ok    CU_NUM 304 or 80
+ok    FlyDSL 0.5.3 on FLY053
+ok    torch with ROCm
+ok    tabulate
+ok    mori.shmem
+ok    aiter from this checkout
+ok    the hybrid path
+ok    routing data
+ok    no other process on GPUs 0-7

@@ -1,0 +1,5 @@
+08:47:52 diag ep4_v4_uniform -> rc=0 58s
+08:48:49 diag ep4_mimo_uniform -> rc=0 57s
+08:49:50 diag ep4_v41_random -> rc=0 60s
+08:51:03 diag ep8_v41_random -> rc=0 72s
+08:51:03 diag.sh done

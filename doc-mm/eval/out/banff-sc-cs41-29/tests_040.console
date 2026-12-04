@@ -1,0 +1,7 @@
+08:43:15 test 040 GPUs 0,1,2,3 --world 4 --model DeepSeek-V4.1-Flash -m 2048 16384 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep4_v41_040.log
+08:43:15 test 040 GPUs 4,5,6,7 --world 4 --model DeepSeek-V4-Flash -m 2048 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep4_v4_040.log
+08:43:20 test 040 GPUs 0,1,2,3 --world 4 --model MiMo-V2.6-Flash -m 16384 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep4_mimo_040.log
+08:43:21 test 040 GPUs 4,5,6,7 --world 4 --model DeepSeek-V4.1-Flash --redundant 4 -m 2048 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep4_v41_r4_040.log
+08:43:27 test 040 GPUs 0,1,2,3,4,5,6,7 --world 8 --model DeepSeek-V4.1-Flash --redundant 8 -m 2048 16384 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep8_v41_r8_040.log
+08:43:33 test 040 GPUs 0,1,2,3,4,5,6,7 --world 8 --model DeepSeek-V4-Flash -m 16384 -> rc=1 5s /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/tests/ep8_v4_040.log
+08:43:33 tests.sh 040 done

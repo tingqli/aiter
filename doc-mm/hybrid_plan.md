@@ -207,13 +207,41 @@ hybrid / min(main, large_M)：
 1. **256 行任务在 hybrid 里更慢。** 几乎全是 256 行任务时比 large_M 慢 2–6%。hybrid 的 SGPR spill 为 137（wide 模式 184），large_M 为 62（97）。只保留 256 行任务代码编出的 hybrid，spill 回到 62 / 96，所以这是两套任务代码放进同一个 kernel 的寄存器分配代价。这个诊断 kernel 的性能没测成：有专家的行数不超过 `tail_min` 时它会卡死。
 2. **一次读取任务队列结束位置的优化无效**（每次取 ticket 少读几次全局内存），已撤回。
 3. **小 batch 的固定开销**：prep 建任务表，kernel 也更大。
-4. **MI300X / MI325X（304 CU）还没测过。** 见第 8 节。
+4. **MI300X（304 CU）已测**，不满足替代条件，见 7.6。
 
 ### 7.5 待办
 
-- 第 8 节的测试（MI300X / MI325X；能用 8 张空卡时也在 MI308X 上重测 EP8）。
+- 第 8 节的测试：MI300X 已完成（7.6）；MI325X 未测；能用 8 张空卡时在 MI308X 上重测 EP8。
 - 根据结果决定是否替代 main + large_M。替代的话：hybrid 成为唯一的 extend 路径，同步改 sglang adapter（`large_m_enabled`、`SGLANG_AMD_FLYDSL_MEGA_GFX942_ROUTES` 的 main / total）。
 - 降低 hybrid 的 SGPR spill（问题 1）。
+
+### 7.6 MI300X（304 CU）上的第 8 节测试
+
+机器 `banff-sc-cs41-29`：8× MI300X（304 CU），ROCm 7.2.0，torch 2.9.1，FlyDSL 0.5.3，NUMA balancing 开着（容器内没改）。数据和 `report.md` 在 `eval/out/banff-sc-cs41-29/`。
+
+**结论：在 MI300X 上 hybrid 不能替代 main + large_M。** 8.1 的条件 2、3、4 不满足，条件 5 只有一部分满足。
+
+| # | 条件 | 结果 | 数据 |
+|---|---|---|---|
+| 1 | 正确性 | 通过 | 6 个配置分别通过 267 / 243 / 243 / 243 / 267 / 243 项，0 failed、0 traceback、0 skipped（与 MI308X 相同）。FlyDSL 0.4.0 没法测：本分支的 `aiter/ops/flydsl/__init__.py` 要求 ≥ 0.5.0，import 就报错（日志在 `tests_040_unsupported/`） |
+| 2 | 真实分布：每个 case ≤ 1.01 × min，且合计至少快 5% | **不通过** | 合计只快 1.7–4.0%（EP4 random 0.960、LongBench 0.967；EP8 random 0.983、LongBench 0.977）。超限的 case：EP4 random 4096,2,2,2 为 1.063（tail 扫描里又测了 4 次，在 1.050–1.085 之间）、256 为 1.035；EP8 random 256 为 1.095、4096×7+2 为 1.018；EP4 LongBench 256 为 1.012 |
+| 3 | 均匀：每个 case ≤ 1.03 × min | **EP4 不通过**，EP8 通过（≤ 1.023） | EP4 DSV4 256 为 1.065、4096 为 1.043；EP4 MiMo 3072 为 1.043、4096×3+2 为 1.052；EP4 DSV4.1 256 为 1.047 |
+| 4 | 每卡 ≥ 64 行：≤ 1.02 × main | **不通过** | 64 和 128 行的 8 个结果在 1.019–1.090 之间，其中 7 个超过 2%；256 行在 0.98–1.05 之间。每次调用固定多出约 10–50 µs |
+| 5 | 全是 256 行任务：≤ 1.03 × large_M | bench 通过，op test 满容量不通过 | lheavy 为 0.987–1.019。op test 满容量：all_to_one 为 1.074–1.135，EP4 uniform 16384 为 1.078–1.088（EP8 为 1.000–1.004） |
+
+`tail_min` 扫描（hybrid / main 的平均值）：128、160、192 分别为 0.916、0.915、0.915，224 为 0.921。差别在噪声内，保留 160。
+
+原因：
+
+1. **304 CU 上 large_M 比 main 强得多。** 每卡 2048–3072 行起 large_M 就比 main 快：真实分布 4096×4 快 7%，8192×8 快 19%。在 MI308X 上，main 到总计约 12k 行都更快。所以在 MI300X 上 min(main, large_M) 多数时候就是 large_M，hybrid 只能在专家的尾巴上省时间。满 step（4096 与 8192 行/卡）时 hybrid / min 为 0.95–0.98，而 MI308X 上是 0.80–0.93。
+2. **固定开销占比变大。** prep 建任务表、kernel 也更大，每次调用多 10–50 µs，与 MI308X 的 15–40 µs 相当。但 MI300X 上 64–512 行的调用只要 200–700 µs，所以多出 3–10%。
+3. **专家行数为 256k + 128 时（EP4 DSV4 4096、MiMo 3072 和 4096×3+2），hybrid 慢 4–5%。** hybrid 跑一个 L 任务加一个 128 行的 M 任务，large_M 跑一个 L 任务加一个半满的 L 任务。全是 L 任务时（8192）hybrid 只慢 1.5–2%，所以在 304 CU 上一个 128 行的 M 任务比一个半满的 L 任务贵，这与 MI308X 上的成本模型相反。
+   - 诊断：在 hybrid 里，把 main 任务的 W 改成 main 路径大批量时用的缓存修饰（bcm1=0、bcm2=1）。用 monkeypatch 实现，不改代码；结果在 `diag_bcm01/`。只改善 0–1.4%，不是主因。
+4. **单 rank prefill（random，4096,2,2,2）时 hybrid 慢 6–8%。** 这时 large_M 本身就比 main 慢 10%，hybrid 给热门专家用了 L 任务。`tail_min` 取 224 也只降到 1.050。推测原因：只有一个源 rank 在发送，256 行任务要等两个 granule 都到齐，计算与通信的重叠比 128 行任务差。
+
+影响：要在 MI300X 上用 hybrid 替代 main + large_M，至少要先去掉固定开销和 256k + 128 行时的劣势。否则 304 CU 继续按阈值在 main / large_M 之间选：现在只有 MI308X 的 `_TUNED` 项打开 hybrid，304 CU 用 `_DEFAULT`。所以"只保留 small_M 与 hybrid"的设想目前只在 MI308X 上成立。
+
+测试过程：08:33 有 3 个 EP8 bench run 被 `run` 拒绝，原因是 GPU 4–7 上还挂着一个进程（host PID，容器里看不到；可能是上一个 EP8 run 没退干净的 worker）。这 3 个 run 之后照原参数补测，结果已计入上表。
 
 ## 8. 在另一台机器上测试（给执行测试的 agent）
 

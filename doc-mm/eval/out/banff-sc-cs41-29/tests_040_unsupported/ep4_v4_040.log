@@ -1,0 +1,12 @@
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+Traceback (most recent call last):
+  File "/sgl-workspace/aiter/op_tests/multigpu_tests/test_mega_moe_gfx942.py", line 34, in <module>
+    import aiter
+  File "/sgl-workspace/aiter/aiter/__init__.py", line 167, in <module>
+    from .ops.topk_select import topk_select, topk_select_backend  # noqa: F401
+  File "/sgl-workspace/aiter/aiter/ops/topk_select.py", line 44, in <module>
+    from aiter.ops.flydsl.kernels.tensor_shim import wave_size_of
+  File "/sgl-workspace/aiter/aiter/ops/flydsl/__init__.py", line 27, in <module>
+    raise ImportError(
+ImportError: Unsupported `flydsl` version: expected >=`0.5.0`, got `0.4.0`.
