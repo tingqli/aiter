@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/>
+    </marker>
+  </defs>
+  <style>
+    .box { fill: #fff; stroke: #3a6ea5; stroke-width: 1.4; }
+    .hot { fill: #fff; stroke: #d9822b; stroke-width: 1.6; }
+    .t { font-size: 13px; font-weight: bold; }
+    .s { font-size: 12px; fill: #333; }
+    .flow { stroke: #555; stroke-width: 1.6; fill: none; }
+    .x { stroke: #c0392b; stroke-width: 1.8; fill: none; }
+    .xl { font-size: 12px; fill: #c0392b; }
+  </style>
+  <rect width="960" height="390" fill="#fff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold">一条路由的数据流：源 rank s → 专家所在的 rank d → 回到 rank s</text>
+
+  <!-- source rank lane -->
+  <rect x="10" y="42" width="940" height="118" rx="10" fill="#f4f8fd" stroke="#c5d5e8"/>
+  <text x="22" y="62" class="t">源 rank s</text>
+  <rect class="box" x="30" y="78" width="125" height="56" rx="6"/>
+  <text x="92" y="101" text-anchor="middle" class="t">x[token]</text>
+  <text x="92" y="121" text-anchor="middle" class="s">bf16</text>
+  <rect class="box" x="185" y="78" width="150" height="56" rx="6"/>
+  <text x="260" y="101" text-anchor="middle" class="t">quant</text>
+  <text x="260" y="121" text-anchor="middle" class="s">FP8 + 1×128 scale</text>
+  <rect class="hot" x="365" y="78" width="175" height="56" rx="6"/>
+  <text x="452" y="101" text-anchor="middle" class="t">producer（mega）</text>
+  <text x="452" y="121" text-anchor="middle" class="s">按发送表 P2P 写</text>
+  <rect class="box" x="715" y="78" width="215" height="56" rx="6"/>
+  <text x="822" y="101" text-anchor="middle" class="t">out[token]（bf16）</text>
+  <text x="822" y="121" text-anchor="middle" class="s">top-k 个结果在这里相加</text>
+  <line class="flow" x1="155" y1="106" x2="183" y2="106" marker-end="url(#a)"/>
+  <line class="flow" x1="335" y1="106" x2="363" y2="106" marker-end="url(#a)"/>
+
+  <!-- destination rank lane -->
+  <rect x="10" y="205" width="940" height="140" rx="10" fill="#fdf8f1" stroke="#e6d3b5"/>
+  <text x="22" y="225" class="t">rank d（专家所在）</text>
+  <rect class="box" x="150" y="245" width="175" height="64" rx="6"/>
+  <text x="237" y="270" text-anchor="middle" class="t">接收行 row</text>
+  <text x="237" y="292" text-anchor="middle" class="s">recv_a / scale / id / w</text>
+  <rect class="hot" x="355" y="245" width="150" height="64" rx="6"/>
+  <text x="430" y="270" text-anchor="middle" class="t">GEMM1 × 18 tile</text>
+  <text x="430" y="292" text-anchor="middle" class="s">等 arrived[b] 到齐</text>
+  <rect class="box" x="535" y="245" width="140" height="64" rx="6"/>
+  <text x="605" y="270" text-anchor="middle" class="t">a2[row] FP8</text>
+  <text x="605" y="292" text-anchor="middle" class="s">写穿，done[b] + 1</text>
+  <rect class="hot" x="705" y="245" width="200" height="64" rx="6"/>
+  <text x="805" y="270" text-anchor="middle" class="t">GEMM2 × 20 tile</text>
+  <text x="805" y="292" text-anchor="middle" class="s">等 done[b]；× 路由权重</text>
+  <line class="flow" x1="325" y1="277" x2="353" y2="277" marker-end="url(#a)"/>
+  <line class="flow" x1="505" y1="277" x2="533" y2="277" marker-end="url(#a)"/>
+  <line class="flow" x1="675" y1="277" x2="703" y2="277" marker-end="url(#a)"/>
+
+  <!-- cross-rank arrows -->
+  <path class="x" d="M452 136 C 452 195, 237 185, 237 243" marker-end="url(#r)"/>
+  <text x="462" y="182" class="xl">① P2P 写入接收行，写完后 arrived[b] += 1（系统级原子）</text>
+  <line class="x" x1="805" y1="243" x2="805" y2="136" marker-end="url(#r)"/>
+  <text x="813" y="198" class="xl">② BF16x2 原子加</text>
+
+  <text x="20" y="372" class="s">③ finish：所有 rank 的远端原子加都完成后，out 才对调用方有效。</text>
+</svg>

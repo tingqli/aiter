@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <style>
+    .p { fill: #fde2c4; stroke: #d9822b; stroke-width: 1.4; }
+    .g1 { fill: #dbe8f8; stroke: #3a6ea5; stroke-width: 1.4; }
+    .g2 { fill: #dff1df; stroke: #4b9a4b; stroke-width: 1.4; }
+    .t { font-size: 13px; font-weight: bold; }
+    .s { font-size: 11px; fill: #333; }
+    .dep { stroke: #c0392b; stroke-width: 1.5; fill: none; }
+    .dl { font-size: 12px; fill: #c0392b; }
+    .br { stroke: #777; stroke-width: 1; fill: none; }
+  </style>
+  <rect width="960" height="330" fill="#fff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold">一个队列里的票据顺序（一对 = 2 个块，lag = 2；tile 数按 DeepSeek-V4.1-Flash）</text>
+
+  <!-- unit brackets -->
+  <path class="br" d="M130 64 V58 H356 V64"/>
+  <text x="243" y="53" text-anchor="middle" class="s">前 2 对：只有 GEMM1</text>
+  <path class="br" d="M372 64 V58 H598 V64"/>
+  <text x="485" y="53" text-anchor="middle" class="s">单元 2：GEMM1 对2 + GEMM2 对0</text>
+  <path class="br" d="M614 64 V58 H840 V64"/>
+  <text x="727" y="53" text-anchor="middle" class="s">单元 3：GEMM1 对3 + GEMM2 对1</text>
+
+  <!-- tickets -->
+  <rect class="p" x="20" y="70" width="46" height="48" rx="5"/>
+  <text x="43" y="92" text-anchor="middle" class="t">P</text>
+  <text x="43" y="109" text-anchor="middle" class="s">发送</text>
+  <rect class="p" x="72" y="70" width="46" height="48" rx="5"/>
+  <text x="95" y="92" text-anchor="middle" class="t">P</text>
+  <text x="95" y="109" text-anchor="middle" class="s">发送</text>
+
+  <rect class="g1" x="130" y="70" width="110" height="48" rx="5"/>
+  <text x="185" y="91" text-anchor="middle" class="t">GEMM1 对0</text>
+  <text x="185" y="109" text-anchor="middle" class="s">2 块 × 18 tile</text>
+  <rect class="g1" x="246" y="70" width="110" height="48" rx="5"/>
+  <text x="301" y="91" text-anchor="middle" class="t">GEMM1 对1</text>
+  <text x="301" y="109" text-anchor="middle" class="s">2 块 × 18 tile</text>
+
+  <rect class="g1" x="372" y="70" width="110" height="48" rx="5"/>
+  <text x="427" y="91" text-anchor="middle" class="t">GEMM1 对2</text>
+  <text x="427" y="109" text-anchor="middle" class="s">2 块 × 18 tile</text>
+  <rect class="g2" x="488" y="70" width="110" height="48" rx="5"/>
+  <text x="543" y="91" text-anchor="middle" class="t">GEMM2 对0</text>
+  <text x="543" y="109" text-anchor="middle" class="s">2 块 × 20 tile</text>
+
+  <rect class="g1" x="614" y="70" width="110" height="48" rx="5"/>
+  <text x="669" y="91" text-anchor="middle" class="t">GEMM1 对3</text>
+  <text x="669" y="109" text-anchor="middle" class="s">2 块 × 18 tile</text>
+  <rect class="g2" x="730" y="70" width="110" height="48" rx="5"/>
+  <text x="785" y="91" text-anchor="middle" class="t">GEMM2 对1</text>
+  <text x="785" y="109" text-anchor="middle" class="s">2 块 × 20 tile</text>
+
+  <text x="858" y="98" text-anchor="middle" class="t">…</text>
+  <rect class="g2" x="874" y="70" width="70" height="48" rx="5"/>
+  <text x="909" y="91" text-anchor="middle" class="t">GEMM2</text>
+  <text x="909" y="109" text-anchor="middle" class="s">收尾</text>
+
+  <!-- dependencies -->
+  <path class="dep" d="M95 120 C 105 152, 175 152, 185 122" marker-end="url(#a)"/>
+  <text x="128" y="170" text-anchor="middle" class="dl">arrived[b] 到齐</text>
+  <path class="dep" d="M215 120 C 280 205, 480 205, 540 122" marker-end="url(#a)"/>
+  <text x="550" y="150" class="dl">done[b] = 18</text>
+  <path class="dep" d="M310 120 C 400 255, 700 255, 785 122" marker-end="url(#a)"/>
+  <text x="795" y="150" class="dl">done[b] = 18</text>
+
+  <!-- axis -->
+  <line x1="20" y1="270" x2="940" y2="270" stroke="#555" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="20" y="290" font-size="12" fill="#333">票号：工作组按从小到大领取（先取本 XCD 的队列，空了再取其他队列）。一对的两个块逐 tile 交替发放，同时读同一个 W tile。</text>
+  <text x="20" y="314" font-size="12" fill="#333">任务只等本队列更小票号的任务或 producer，而 producer 从不等待 → 不会死锁，也不要求所有工作组同时驻留。</text>
+</svg>

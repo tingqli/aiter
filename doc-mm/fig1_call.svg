@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <style>
+    .box { fill: #eef4fb; stroke: #3a6ea5; stroke-width: 1.4; }
+    .hot { fill: #fff1e0; stroke: #d9822b; stroke-width: 1.6; }
+    .name { font-weight: bold; font-size: 14px; }
+    .sub { font-size: 12px; fill: #333; }
+    .lbl { font-size: 12px; fill: #444; }
+    .flow { stroke: #555; stroke-width: 1.6; fill: none; }
+    .peer { stroke: #888; stroke-width: 1.4; stroke-dasharray: 5 4; fill: none; }
+  </style>
+  <rect width="960" height="320" fill="#fff"/>
+  <text x="20" y="28" font-size="15" font-weight="bold">一次 forward：每个 rank 依次执行同样的 5 个 kernel</text>
+
+  <!-- kernels -->
+  <rect class="box" x="20" y="50" width="160" height="100" rx="8"/>
+  <text text-anchor="middle" x="100" y="75" class="name">quant</text>
+  <text text-anchor="middle" x="100" y="98" class="sub">x bf16 → FP8</text>
+  <text text-anchor="middle" x="100" y="116" class="sub">+ 每 1×128 一个 scale</text>
+  <text text-anchor="middle" x="100" y="134" class="sub">out 清零</text>
+
+  <rect class="box" x="205" y="50" width="160" height="100" rx="8"/>
+  <text text-anchor="middle" x="285" y="75" class="name">prep</text>
+  <text text-anchor="middle" x="285" y="98" class="sub">给路由编号</text>
+  <text text-anchor="middle" x="285" y="116" class="sub">各 rank 交换计数</text>
+  <text text-anchor="middle" x="285" y="134" class="sub">分块、定队列起点</text>
+
+  <rect class="box" x="390" y="50" width="160" height="100" rx="8"/>
+  <text text-anchor="middle" x="470" y="75" class="name">plan</text>
+  <text text-anchor="middle" x="470" y="98" class="sub">每条路由的目标行</text>
+  <text text-anchor="middle" x="470" y="116" class="sub">发送表按需要顺序排</text>
+  <text text-anchor="middle" x="470" y="134" class="sub">块的专家、期望行数</text>
+
+  <rect class="hot" x="575" y="50" width="210" height="100" rx="8"/>
+  <text text-anchor="middle" x="680" y="75" class="name">mega（常驻 kernel）</text>
+  <text text-anchor="middle" x="680" y="98" class="sub">producer：P2P 发送行</text>
+  <text text-anchor="middle" x="680" y="116" class="sub">GEMM1 → a2 → GEMM2</text>
+  <text text-anchor="middle" x="680" y="134" class="sub">BF16 原子加回源 rank</text>
+
+  <rect class="box" x="810" y="50" width="130" height="100" rx="8"/>
+  <text text-anchor="middle" x="875" y="75" class="name">finish</text>
+  <text text-anchor="middle" x="875" y="98" class="sub">全 rank 屏障</text>
+  <text text-anchor="middle" x="875" y="116" class="sub">epoch + 1</text>
+
+  <line class="flow" x1="180" y1="100" x2="203" y2="100" marker-end="url(#a)"/>
+  <line class="flow" x1="365" y1="100" x2="388" y2="100" marker-end="url(#a)"/>
+  <line class="flow" x1="550" y1="100" x2="573" y2="100" marker-end="url(#a)"/>
+  <line class="flow" x1="785" y1="100" x2="808" y2="100" marker-end="url(#a)"/>
+
+  <!-- other ranks -->
+  <rect x="20" y="235" width="920" height="60" rx="8" fill="#f5f5f5" stroke="#999" stroke-dasharray="6 4"/>
+  <text text-anchor="middle" x="480" y="270" class="sub">其他 EP rank：同样的 5 个 kernel，与本 rank 并行</text>
+
+  <line class="peer" x1="285" y1="152" x2="285" y2="233" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="293" y="196" class="lbl">计数行 + flag</text>
+
+  <line class="peer" x1="610" y1="152" x2="610" y2="233" marker-end="url(#a)"/>
+  <text x="602" y="186" text-anchor="end" class="lbl">P2P 写行，arrived[b] + 1</text>
+
+  <line class="peer" x1="760" y1="233" x2="760" y2="152" marker-end="url(#a)"/>
+  <text x="768" y="212" class="lbl">原子加到 out[token]</text>
+
+  <line class="peer" x1="920" y1="152" x2="920" y2="233" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="912" y="186" text-anchor="end" class="lbl">完成 flag</text>
+</svg>
