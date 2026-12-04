@@ -1,0 +1,404 @@
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[Gloo] Rank 0 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 1 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 3 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 2 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[aiter] avg: 308.04505199193954 us/iter from cuda.Event
+[aiter] main eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 380.35959899425507 us/iter from cuda.Event
+[aiter] main pq eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1323.9473730325699 us/iter from cuda.Event
+[aiter] large eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1221.7785120010376 us/iter from cuda.Event
+[aiter] large pq eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 316.9054999947548 us/iter from cuda.Event
+[aiter] hybrid eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 235.1232498884201 us/iter from cuda.Event
+[aiter] small eager (96, 32, 0, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (96, 32, 0, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (96, 32, 0, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 981.7698508501053 us/iter from cuda.Event
+[aiter] main eager (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1064.552664756775 us/iter from cuda.Event
+[aiter] large eager (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 954.4932067394257 us/iter from cuda.Event
+[aiter] hybrid eager (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1050.556355714798 us/iter from cuda.Event
+[aiter] hybrid pq eager (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 982.3694497346878 us/iter from cuda.Event
+[aiter] hybrid main eager (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 949.638044834137 us/iter from cuda.Event
+[aiter] main graph (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main graph (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main graph (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 957.6364994049072 us/iter from cuda.Event
+[aiter] large graph (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large graph (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large graph (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 907.6192498207092 us/iter from cuda.Event
+[aiter] hybrid graph (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 967.2004550695419 us/iter from cuda.Event
+[aiter] hybrid pq graph (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 928.3571511507034 us/iter from cuda.Event
+[aiter] hybrid main graph (492, 490, 490, 489) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main graph (492, 490, 490, 489) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main graph (492, 490, 490, 489) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 135.04090085625648 us/iter from cuda.Event
+[aiter] small eager (1, 1, 1, 1) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (1, 1, 1, 1) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (1, 1, 1, 1) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 447.2695991396904 us/iter from cuda.Event
+[aiter] small eager (37, 1, 64, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 64, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 64, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 451.5173479914665 us/iter from cuda.Event
+[aiter] auto eager (37, 1, 64, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 64, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 64, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 440.00894725322723 us/iter from cuda.Event
+[aiter] small graph (37, 1, 64, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 64, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 64, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 422.02950417995453 us/iter from cuda.Event
+[aiter] auto graph (37, 1, 64, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 64, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 64, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 462.27020025253296 us/iter from cuda.Event
+[aiter] small eager (37, 1, 65, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 65, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 65, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 458.01644921302795 us/iter from cuda.Event
+[aiter] auto eager (37, 1, 65, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 65, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 65, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 444.130602478981 us/iter from cuda.Event
+[aiter] small graph (37, 1, 65, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 65, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 65, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 433.58599841594696 us/iter from cuda.Event
+[aiter] auto graph (37, 1, 65, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 65, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 65, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 360.5860009789467 us/iter from cuda.Event
+[aiter] small eager (64, 64, 64, 64) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (64, 64, 64, 64) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (64, 64, 64, 64) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 371.53934985399246 us/iter from cuda.Event
+[aiter] auto eager (64, 64, 64, 64) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (64, 64, 64, 64) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (64, 64, 64, 64) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 324.27840381860733 us/iter from cuda.Event
+[aiter] small graph (64, 64, 64, 64) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small graph (64, 64, 64, 64) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small graph (64, 64, 64, 64) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 319.4932982325554 us/iter from cuda.Event
+[aiter] auto graph (64, 64, 64, 64) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (64, 64, 64, 64) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (64, 64, 64, 64) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 667.721101641655 us/iter from cuda.Event
+[aiter] main eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 744.7044014930725 us/iter from cuda.Event
+[aiter] main pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1309.993553161621 us/iter from cuda.Event
+[aiter] large eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1378.5634100437164 us/iter from cuda.Event
+[aiter] large pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 648.5167890787125 us/iter from cuda.Event
+[aiter] hybrid eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 525.541752576828 us/iter from cuda.Event
+[aiter] small eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 655.428746342659 us/iter from cuda.Event
+[aiter] main eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 533.8870525360107 us/iter from cuda.Event
+[aiter] small eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] 
+calling test_mega_moe_gfx942(tokens                       = (
+                                                             37
+                                                             1
+                                                             128
+                                                             0
+                                                            ),
+                             graph                        = False)
+[aiter] avg: 670.0884997844696 us/iter from cuda.Event
+[aiter] main eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 740.1697963476181 us/iter from cuda.Event
+[aiter] main pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1320.5357432365417 us/iter from cuda.Event
+[aiter] large eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1380.602091550827 us/iter from cuda.Event
+[aiter] large pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 669.7517961263657 us/iter from cuda.Event
+[aiter] hybrid eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 758.9589476585388 us/iter from cuda.Event
+[aiter] hybrid pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 537.4332994222641 us/iter from cuda.Event
+[aiter] small eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 541.4342552423477 us/iter from cuda.Event
+[aiter] auto eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 752.8149515390396 us/iter from cuda.Event
+[aiter] auto pq eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto pq eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto pq eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 663.1366521120071 us/iter from cuda.Event
+[aiter] alone eager (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] alone eager (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] alone eager (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] 
+calling test_mega_moe_gfx942(tokens                       = (
+                                                             37
+                                                             1
+                                                             128
+                                                             0
+                                                            ),
+                             graph                        = True)
+[aiter] avg: 620.7810968160629 us/iter from cuda.Event
+[aiter] main graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 628.5126984119415 us/iter from cuda.Event
+[aiter] main pq graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1266.3130044937134 us/iter from cuda.Event
+[aiter] large graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1279.5595467090607 us/iter from cuda.Event
+[aiter] large pq graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 631.1788976192474 us/iter from cuda.Event
+[aiter] hybrid graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 635.8657479286194 us/iter from cuda.Event
+[aiter] hybrid pq graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 522.5488483905792 us/iter from cuda.Event
+[aiter] small graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] small graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 517.9122045636177 us/iter from cuda.Event
+[aiter] auto graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 624.4576007127762 us/iter from cuda.Event
+[aiter] auto pq graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto pq graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto pq graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 623.040246963501 us/iter from cuda.Event
+[aiter] alone graph (37, 1, 128, 0) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] alone graph (37, 1, 128, 0) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] alone graph (37, 1, 128, 0) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] 
+calling test_mega_moe_gfx942(tokens                       = (
+                                                             300
+                                                             999
+                                                             0
+                                                             700
+                                                            ),
+                             graph                        = False)
+[aiter] avg: 899.5325475931168 us/iter from cuda.Event
+[aiter] main eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 987.3729974031448 us/iter from cuda.Event
+[aiter] main pq eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1507.0210933685303 us/iter from cuda.Event
+[aiter] large eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1567.0694530010223 us/iter from cuda.Event
+[aiter] large pq eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 889.3692493438721 us/iter from cuda.Event
+[aiter] hybrid eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 979.5568555593491 us/iter from cuda.Event
+[aiter] hybrid pq eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 899.0616500377655 us/iter from cuda.Event
+[aiter] auto eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 989.6621495485306 us/iter from cuda.Event
+[aiter] auto pq eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto pq eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto pq eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 889.5297020673752 us/iter from cuda.Event
+[aiter] alone eager (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] alone eager (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] alone eager (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] 
+calling test_mega_moe_gfx942(tokens                       = (
+                                                             300
+                                                             999
+                                                             0
+                                                             700
+                                                            ),
+                             graph                        = True)
+[aiter] avg: 868.3771014213562 us/iter from cuda.Event
+[aiter] main graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 936.2632989883423 us/iter from cuda.Event
+[aiter] main pq graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main pq graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main pq graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1468.7590539455414 us/iter from cuda.Event
+[aiter] large graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1536.5410029888153 us/iter from cuda.Event
+[aiter] large pq graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large pq graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large pq graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 862.8863483667374 us/iter from cuda.Event
+[aiter] hybrid graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 946.210053563118 us/iter from cuda.Event
+[aiter] hybrid pq graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid pq graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 863.1550967693329 us/iter from cuda.Event
+[aiter] auto graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 957.6185464859009 us/iter from cuda.Event
+[aiter] auto pq graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto pq graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto pq graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 876.956695318222 us/iter from cuda.Event
+[aiter] alone graph (300, 999, 0, 700) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] alone graph (300, 999, 0, 700) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] alone graph (300, 999, 0, 700) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] MegaMoEGfx942 DeepSeek-V4.1-Flash +4 experts, max_tok_per_rank 1000 summary (markdown):
+| tokens             | graph   | gfx    |   main us |   main TFLOPS |   main TB/s |   main err |   main max_err |   main pq us |   main pq TFLOPS |   main pq TB/s |   main pq err |   main pq max_err |   large us |   large TFLOPS |   large TB/s |   large err |   large max_err |   large pq us |   large pq TFLOPS |   large pq TB/s |   large pq err |   large pq max_err |   hybrid us |   hybrid TFLOPS |   hybrid TB/s |   hybrid err |   hybrid max_err |   hybrid pq us |   hybrid pq TFLOPS |   hybrid pq TB/s |   hybrid pq err |   hybrid pq max_err |   small us |   small TFLOPS |   small TB/s |   small err |   small max_err | auto route   |   auto us |   auto TFLOPS |   auto TB/s |   auto err |   auto max_err | auto pq route   |   auto pq us |   auto pq TFLOPS |   auto pq TB/s |   auto pq err |   auto pq max_err |   alone us |   alone TFLOPS |   alone TB/s |   alone err |   alone max_err |
+|:-------------------|:--------|:-------|----------:|--------------:|------------:|-----------:|---------------:|-------------:|-----------------:|---------------:|--------------:|------------------:|-----------:|---------------:|-------------:|------------:|----------------:|--------------:|------------------:|----------------:|---------------:|-------------------:|------------:|----------------:|--------------:|-------------:|-----------------:|---------------:|-------------------:|-----------------:|----------------:|--------------------:|-----------:|---------------:|-------------:|------------:|----------------:|:-------------|----------:|--------------:|------------:|-----------:|---------------:|:----------------|-------------:|-----------------:|---------------:|--------------:|------------------:|-----------:|---------------:|-------------:|------------:|----------------:|
+| (37, 1, 128, 0)    | False   | gfx942 |   671.125 |       25.4166 |     2.72029 |          0 |       0.209397 |      741.126 |          23.0159 |        2.46335 |             0 |          0.211869 |    1321.85 |        12.9044 |      1.38114 |           0 |        0.209397 |       1381.36 |           12.3485 |         1.32164 |              0 |           0.211869 |     670.55  |         25.4384 |       2.72262 |            0 |         0.209397 |        760.394 |            22.4327 |          2.40093 |               0 |            0.211869 |    538.297 |        31.6883 |      3.39154 |           0 |        0.207575 | small_M      |   542.379 |       31.4498 |     3.36601 |          0 |       0.207575 | main            |      753.561 |          22.6361 |        2.4227  |             0 |          0.211869 |    664.528 |        25.6689 |      2.7473  |           0 |        0.209397 |
+| (37, 1, 128, 0)    | True    | gfx942 |   621.89  |       27.4288 |     2.93566 |          0 |       0.230532 |      631.097 |          27.0287 |        2.89283 |             0 |          0.245381 |    1268.3  |        13.4493 |      1.43945 |           0 |        0.235998 |       1280.36 |           13.3226 |         1.4259  |              0 |           0.245381 |     633.737 |         26.9161 |       2.88078 |            0 |         0.230532 |        637.518 |            26.7564 |          2.86369 |               0 |            0.245381 |    525.359 |        32.4687 |      3.47506 |           0 |        0.233265 | small_M      |   521.178 |       32.7292 |     3.50294 |          0 |       0.233265 | main            |      627.063 |          27.2025 |        2.91143 |             0 |          0.24795  |    624.187 |        27.3279 |      2.92485 |           0 |        0.235998 |
+| (300, 999, 0, 700) | False   | gfx942 |   900.018 |      234.863  |     2.05007 |          0 |       0.250481 |      988.92  |         213.749  |        1.86577 |             0 |          0.244666 |    1507.59 |       140.212  |      1.22387 |           0 |        0.250481 |       1568.54 |          134.763  |         1.17631 |              0 |           0.244666 |     890.947 |        237.254  |       2.07094 |            0 |         0.250481 |        980.445 |           215.597  |          1.8819  |               0 |            0.244666 |    nan     |       nan      |    nan       |         nan |      nan        | main         |   899.902 |      234.894  |     2.05033 |          0 |       0.250481 | main            |      990.153 |         213.483  |        1.86345 |             0 |          0.244666 |    890.153 |       237.466  |      2.07279 |           0 |        0.250481 |
+| (300, 999, 0, 700) | True    | gfx942 |   871.296 |      242.605  |     2.11765 |          0 |       0.252528 |      938.214 |         225.302  |        1.96661 |             0 |          0.269781 |    1470.67 |       143.731  |      1.2546  |           0 |        0.252528 |       1538.52 |          137.392  |         1.19926 |              0 |           0.269781 |     865.378 |        244.265  |       2.13213 |            0 |         0.252528 |        948.973 |           222.747  |          1.94431 |               0 |            0.269781 |    nan     |       nan      |    nan       |         nan |      nan        | main         |   865.218 |      244.31   |     2.13252 |          0 |       0.252528 | main            |      958.507 |         220.532  |        1.92497 |             0 |          0.269781 |    878.687 |       240.565  |      2.09983 |           0 |        0.252528 |
+[aiter] 
+calling test_mega_moe_gfx942_capacity(mtpr                         = 2048,
+                                      routing                      = uniform)
+[aiter] avg: 1929.649955034256 us/iter from cuda.Event
+[aiter] main eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 2077.869141101837 us/iter from cuda.Event
+[aiter] large eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1881.7376971244812 us/iter from cuda.Event
+[aiter] hybrid eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 1882.7559530735016 us/iter from cuda.Event
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 2143.658685684204 us/iter from cuda.Event
+[aiter] auto eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] 
+calling test_mega_moe_gfx942_capacity(mtpr                         = 2048,
+                                      routing                      = all_to_one)
+[aiter] avg: 6159.065008163452 us/iter from cuda.Event
+[aiter] main eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] main eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] main eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 4933.827447891235 us/iter from cuda.Event
+[aiter] large eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] large eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] large eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 4784.399843215942 us/iter from cuda.Event
+[aiter] hybrid eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 5388.191699981689 us/iter from cuda.Event
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] hybrid main eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] avg: 4950.357556343079 us/iter from cuda.Event
+[aiter] auto eager (2048, 2048, 2048, 2048) routed rows: [checkAllclose atol=0.5 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (2048, 2048, 2048, 2048) rows without a route: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] auto eager (2048, 2048, 2048, 2048) rows with a NaN input not finite: [checkAllclose atol=0 rtol=0 [32mpassed~[0m]
+[aiter] MegaMoEGfx942 DeepSeek-V4.1-Flash +4 experts at full capacity summary (markdown):
+|   mtpr | routing    | gfx    |   main us |   main TFLOPS |   main TB/s |   main err |   main max_err |   large us |   large TFLOPS |   large TB/s |   large err |   large max_err |   hybrid us |   hybrid TFLOPS |   hybrid TB/s |   hybrid err |   hybrid max_err |   hybrid main us |   hybrid main TFLOPS |   hybrid main TB/s |   hybrid main err |   hybrid main max_err | auto route   |   auto us |   auto TFLOPS |   auto TB/s |   auto err |   auto max_err |
+|-------:|:-----------|:-------|----------:|--------------:|------------:|-----------:|---------------:|-----------:|---------------:|-------------:|------------:|----------------:|------------:|----------------:|--------------:|-------------:|-----------------:|-----------------:|---------------------:|-------------------:|------------------:|----------------------:|:-------------|----------:|--------------:|------------:|-----------:|---------------:|
+|   2048 | uniform    | gfx942 |   2063.64 |       421.455 |    0.934523 |          0 |       0.26574  |    2079.94 |        418.152 |     0.927199 |           0 |        0.26574  |     1881.74 |         462.196 |      1.02486  |            0 |         0.26574  |          1884.11 |              461.613 |           1.02357  |                 0 |              0.26574  | large_M      |   2144.84 |       405.5   |    0.899145 |          0 |       0.26574  |
+|   2048 | all_to_one | gfx942 |   6176.51 |       140.813 |    0.312235 |          0 |       0.252962 |    4947.48 |        175.793 |     0.389798 |           0 |        0.252962 |     4800.08 |         181.191 |      0.401769 |            0 |         0.252962 |          5405.3  |              160.903 |           0.356783 |                 0 |              0.252962 | large_M      |   4965.84 |       175.143 |    0.388358 |          0 |       0.250052 |

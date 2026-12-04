@@ -1,0 +1,32 @@
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[Gloo] Rank 1 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 0 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 3 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 2 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[aiter] MegaMoEGfx942 in sglang's steps (synthetic): 0 decode and 8 extend steps, 64 calls, slowest rank, cold
+[aiter] MoE ms over the steps (markdown):
+|                      |   main |   large |   hybrid | large vs main   | hybrid vs main   |
+|:---------------------|-------:|--------:|---------:|:----------------|:-----------------|
+| ('extend', 'target') |  124.2 |   119.0 |    115.2 | -4.2%           | -7.3%            |
+| ('all', '')          |  124.2 |   119.0 |    115.2 | -4.2%           | -7.3%            |
+[aiter] MoE ms per step (markdown):
+| step   |   main |   large |   hybrid |
+|:-------|-------:|--------:|---------:|
+| extend |  15.53 |   14.88 |    14.40 |
+[aiter] us per target call (markdown):
+|                  |   main |   large |   hybrid |   calls |
+|:-----------------|-------:|--------:|---------:|--------:|
+| ('extend', 256)  |    382 |     671 |      385 |       8 |
+| ('extend', 1024) |    880 |     951 |      869 |       8 |
+| ('extend', 2048) |   1354 |    1332 |     1345 |       8 |
+| ('extend', 4096) |   2086 |    1979 |     1935 |      32 |
+| ('extend', 8192) |   4564 |    4009 |     4057 |       8 |

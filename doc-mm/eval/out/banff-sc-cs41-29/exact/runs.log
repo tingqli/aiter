@@ -1,0 +1,11 @@
+09:21:50 exact ep4_v4_exact -> rc=0 45s
+09:24:12 exact ep4_v4_local -> rc=0 45s
+09:28:46 exact ep4_v4_src0 -> rc=0 39s
+09:47:44 exact ep4_v4_local_attr -> rc=0 56s
+10:28:56 exact ep4_v4_local_rowv128 -> rc=0 49s
+10:36:05 exact ep4_v4_local_bcm01 -> rc=0 40s
+10:36:47 exact ep4_v4_exact_bcm01 -> rc=0 41s
+10:37:52 exact ep4_v4_exact_tm160 -> rc=0 33s
+10:38:26 exact ep4_v4_exact_tm128 -> rc=0 33s
+10:39:28 exact ep4_v4_exact_bcm01_tm128 -> rc=0 41s
+10:40:45 exact ep4_v41_local -> rc=0 43s

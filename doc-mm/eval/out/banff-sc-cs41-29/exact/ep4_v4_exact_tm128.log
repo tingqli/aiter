@@ -1,0 +1,31 @@
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[exact] routing patch active, argv=--world 4 --model DeepSeek-V4-Flash --routing exact --configs large hybrid --rounds 3 --layers 8 --mtp 0 --copies 4 --hybrid-tail-min 128 --cases extend:1536 extend:1707 extend:4096 extend:4267 extend:4438 extend:4779 --csv /sgl-workspace/aiter/doc-mm/eval/out/banff-sc-cs41-29/exact/ep4_v4_exact_tm128.csv
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[aiter] WARNING: NUMA balancing is enabled, which may cause errors. It is recommended to disable NUMA balancing by running "sudo sh -c 'echo 0 > /proc/sys/kernel/numa_balancing'" for more details: https://rocm.docs.amd.com/en/latest/how-to/system-optimization/mi300x.html#disable-numa-auto-balancing
+[aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/module_aiter_core.so
+[Gloo] Rank 3 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 0 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 1 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[Gloo] Rank 2 is connected to 3 peer ranks. Expected number of connected peer ranks is : 3
+[aiter] MegaMoEGfx942 in sglang's steps (synthetic): 0 decode and 6 extend steps, 48 calls, slowest rank, cold
+[aiter] MoE ms over the steps (markdown):
+|                      |   large |   hybrid | hybrid vs large   |
+|:---------------------|--------:|---------:|:------------------|
+| ('extend', 'target') |    92.6 |     94.6 | +2.2%             |
+| ('all', '')          |    92.6 |     94.6 | +2.2%             |
+[aiter] MoE ms per step (markdown):
+| step   |   large |   hybrid |
+|:-------|--------:|---------:|
+| extend |   15.43 |    15.76 |
+[aiter] us per target call (markdown):
+|                  |   large |   hybrid |   calls |
+|:-----------------|--------:|---------:|--------:|
+| ('extend', 2048) |    1164 |     1187 |      16 |
+| ('extend', 4096) |    2155 |     2248 |       8 |
+| ('extend', 8192) |    2363 |     2400 |      24 |
