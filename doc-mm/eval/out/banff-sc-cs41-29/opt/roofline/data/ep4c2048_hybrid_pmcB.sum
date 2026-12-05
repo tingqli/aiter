@@ -1,0 +1,4 @@
+| case | SQ_BUSY_CU_CYCLES | WRITE_SIZE | us(max rank) |
+|---|---:|---:|---:|
+| 0 | 2.454e+09 | 1.004e+06 | 1932 |
+ranks: 4

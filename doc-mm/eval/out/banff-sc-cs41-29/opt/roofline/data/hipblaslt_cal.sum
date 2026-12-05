@@ -1,0 +1,5 @@
+hipBLASLt FP8 GEMM (torch._scaled_mm), 30 calls each: 24576x4608x5120 then 8192^3
+24576x4608x5120: 1044 us, clock 1.24 GHz, MFMA busy 71.7%
+8192^3: 933 us, clock 1.17 GHz, MFMA busy 81.6%
+24576x4608x5120: non-MFMA VALU / MFMA = 0.25, VALU busy 4.4%
+8192^3: non-MFMA VALU / MFMA = 0.15, VALU busy 3.1%

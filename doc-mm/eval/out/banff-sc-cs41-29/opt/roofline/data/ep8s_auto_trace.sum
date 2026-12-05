@@ -1,0 +1,4 @@
+case 0: small kernel 76-80 us over 8 ranks
+case 1: small kernel 232-235 us over 8 ranks
+case 2: small kernel 254-257 us over 8 ranks
+case 3: small kernel 401-405 us over 8 ranks

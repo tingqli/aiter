@@ -1,0 +1,4 @@
+| case | FETCH_SIZE | GRBM_GUI_ACTIVE | SQ_VALU_MFMA_BUSY_CYCLES | us(max rank) |
+|---|---:|---:|---:|---:|
+| 0 | 1.301e+07 | 6.454e+07 | 3.836e+09 | 949.7 |
+ranks: 8

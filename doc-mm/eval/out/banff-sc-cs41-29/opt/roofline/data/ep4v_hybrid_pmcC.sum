@@ -1,0 +1,5 @@
+| case | GRBM_GUI_ACTIVE | SQ_ACTIVE_INST_VALU | SQ_INSTS_MFMA | SQ_INSTS_VALU | SQ_INSTS_VALU_CVT | SQ_WAVE_CYCLES | us(max rank) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 4.151e+07 | 6.972e+08 | 1.572e+08 | 6.857e+08 | 6.505e+05 | 2.97e+09 | 1166 |
+| 1 | 9.195e+08 | 2.967e+09 | 8.792e+08 | 2.914e+09 | 3.665e+06 | 6.944e+10 | 8.198e+04 |
+ranks: 4
