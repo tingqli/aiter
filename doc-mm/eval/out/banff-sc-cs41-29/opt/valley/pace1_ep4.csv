@@ -1,0 +1,17 @@
+step,part,rows/rank <=,main
+extend,target,512,768.609
+extend,target,512,728.11505
+extend,target,512,743.912
+extend,target,512,733.48804
+extend,target,512,741.065
+extend,target,512,735.693
+extend,target,512,735.774
+extend,target,512,743.311
+extend,target,1024,1091.191
+extend,target,1024,1097.0449
+extend,target,1024,1084.4559
+extend,target,1024,1074.714
+extend,target,1024,1073.11
+extend,target,1024,1095.0399
+extend,target,1024,1068.179
+extend,target,1024,1088.866

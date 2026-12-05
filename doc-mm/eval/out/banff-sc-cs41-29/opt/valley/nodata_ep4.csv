@@ -1,0 +1,25 @@
+step,part,rows/rank <=,main
+extend,target,256,562.014
+extend,target,256,547.019
+extend,target,256,553.274
+extend,target,256,545.135
+extend,target,256,550.186
+extend,target,256,545.375
+extend,target,256,552.151
+extend,target,256,547.18
+extend,target,512,666.21295
+extend,target,512,669.30005
+extend,target,512,658.55597
+extend,target,512,666.334
+extend,target,512,670.183
+extend,target,512,661.483
+extend,target,512,660.16003
+extend,target,512,668.58
+extend,target,1024,1001.34503
+extend,target,1024,1023.597
+extend,target,1024,973.562
+extend,target,1024,1010.205
+extend,target,1024,996.494
+extend,target,1024,993.92804
+extend,target,1024,971.797
+extend,target,1024,1022.153
