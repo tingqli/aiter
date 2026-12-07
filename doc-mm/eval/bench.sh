@@ -48,7 +48,8 @@ M8=(extend:1 extend:16 extend:64 extend:128 extend:256 extend:512
 T4=(extend:1024 extend:2048 extend:4096 extend:8192 extend:4096,2,2,2)
 # shellcheck disable=SC2054
 T8=(extend:1024 extend:2048 extend:4096 extend:8192 extend:4096,2,2,2,2,2,2,2)
-ALL="main large hybrid"
+# large_M runs only as the hybrid path's tasks now (no standalone path to compare)
+ALL="main hybrid auto"
 
 for section in "${@:-steps small lheavy tail}"; do
     for s in $section; do
