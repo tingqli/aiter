@@ -14,12 +14,15 @@ import flydsl.expr as fx
 from . import main
 from .hw import NO_PACKED_FP32
 from .large_m import tasks as large
-from .mega import POINTERS, kernel_params, mega_kernel
+from .mega import POINTERS, SDMA_POINTERS, kernel_params, mega_kernel
 
 # Both engines' arguments; the large tasks' a2 scales ([I/128, rows]) apart from the
 # main tasks' ([rows, I/128]).
 PARAMS = kernel_params(
     POINTERS + ["pW1Exp", "pW2Exp", "pGuIds", "pRecvScaleT", "pA2ScaleT"]
+)
+SDMA_PARAMS = kernel_params(
+    SDMA_POINTERS + ["pW1Exp", "pW2Exp", "pRecvScaleT", "pA2ScaleT"]
 )
 
 
@@ -33,6 +36,7 @@ def build_kernel(
     a1_token=False,
     act="silu",
     situ=(1.0, 1.0),
+    sdma=False,
     **shape,
 ):
     """The hybrid mega kernel launcher (``main.tasks``' arguments; ``bcm1`` / ``bcm2``
@@ -46,6 +50,7 @@ def build_kernel(
         a1_token=a1_token,
         act=act,
         situ=situ,
+        sdma=sdma,
         **shape,
     )
     big = large.tasks(
@@ -57,6 +62,7 @@ def build_kernel(
         a1_token=a1_token,
         act=act,
         situ=situ,
+        sdma=sdma,
         **shape,
     )
     assert (small.gate_tiles, small.down_tiles) == (big.gate_tiles, big.down_tiles)
@@ -85,7 +91,7 @@ def build_kernel(
 
     return mega_kernel(
         name=small.name.replace("a8w4_megamoe_ep_", "a8w4_megamoe_hybrid_", 1),
-        params=PARAMS,
+        params=SDMA_PARAMS if sdma else PARAMS,
         # main's LDS struct: 64 KiB of i32 ``ab``, the A tile (4 packets) and B tile
         # after it that large_M's tasks stage (``large_m.kloop``)
         shared=small.shared,
@@ -101,5 +107,6 @@ def build_kernel(
         attrs=NO_PACKED_FP32,
         wide=wide,
         a1_token=a1_token,
+        sdma=sdma,
         **shape,
     )

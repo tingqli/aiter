@@ -58,6 +58,7 @@ def gateup_task_emitter(
     a1_token=False,
     act="silu",
     situ=(1.0, 1.0),
+    sdma=False,
 ):
     """One GateUp task -> SimpleNamespace(n_tiles, emit); emit(lds, pA, pB, pC, pScaleC,
     pScaleA, pScaleB, pSortedIds, num_tokens, rows_cap, row0, n_tile, expert, tid,
@@ -67,8 +68,12 @@ def gateup_task_emitter(
     ``situ`` = (beta, linear_beta) instead (tasks.situv2_mul). ``wide``: pA and pC (a2)
     of 2 GiB or more, from a 64-bit base per block (sorted IDs = rows). pScaleA: the A
     scales [K/128, rows], or with ``a1_token`` one per row [rows] (applied in the
-    epilogue).
+    epilogue). ``sdma``: a sorted ID is the row's x row in pA (``num_tokens`` rows,
+    below 2 GiB also with ``wide``), while the A scales [K/128, rows_cap] stay by sorted
+    row.
     """
+    assert not (sdma and a1_token)
+    wide_a = wide and not sdma
     I, K = inter_dim, hidden_dim
     KB = K // 128
     n_tiles = I // TILE_N
@@ -102,13 +107,14 @@ def gateup_task_emitter(
         # M slice j covers block rows m_rows[j] + lane % 16.
         m_rows = slice_rows(wave_m)
         copy_row, copy_col = tid // 8, tid % 8  # this thread's A copy (with + 64 p)
-        if const_expr(wide):
+        scale_rows = rows_cap if sdma else num_tokens
+        if const_expr(wide_a):
             # A from the block's first row on (pA holds i32 words)
             a_row0 = row0
             a_rsrc = _rsrc_of(pA + fx.Int64(a_row0) * (K // 4), SORT_BLOCK_M * K)
         else:
             a_rsrc = _rsrc_of(pA, num_tokens * K)
-        scale_a_rsrc = _rsrc_of(pScaleA, num_tokens * (4 if a1_token else KB * 4))
+        scale_a_rsrc = _rsrc_of(pScaleA, scale_rows * (4 if a1_token else KB * 4))
         if const_expr(wide):
             fp8_rsrc = _rsrc_of(pC + fx.Int64(row0) * (I // 4), SORT_BLOCK_M * I)
         else:
@@ -129,17 +135,19 @@ def gateup_task_emitter(
         addresses = lds_addresses(tid, lane, wave, wave_m, wave_n)
 
         a_ids = route_ids([copy_row + p * PACKET_ROWS for p in range_constexpr(4)])
-        sa_ids = route_ids([m_rows[j] + tid % 16 for j in range_constexpr(M_SLICES)])
+        sa_rows = [m_rows[j] + tid % 16 for j in range_constexpr(M_SLICES)]
+        sa_ids = route_ids(sa_rows)
         a_offsets, sa_offsets = [], []
         for fused in a_ids:
             token, valid = decode(fused)
-            a_row = token - a_row0 if wide else token
+            a_row = token - a_row0 if wide_a else token
             a_offsets.append(
                 valid.select(a_row * K + copy_col * 16, fx.Int32(OOB_OFFSET))
             )
-        for fused in sa_ids:
+        for fused, sa_row in zip(sa_ids, sa_rows):
             token, valid = decode(fused)
-            sa_offsets.append(valid.select(token * 4, fx.Int32(OOB_OFFSET)))
+            at = row0 + sa_row if sdma else token
+            sa_offsets.append(valid.select(at * 4, fx.Int32(OOB_OFFSET)))
         w_dwords = 2 * I * K // 8
         b_rsrc = _rsrc_of(
             pB
@@ -164,7 +172,7 @@ def gateup_task_emitter(
             a_offsets,
             scale_a_rsrc,
             sa_offsets,
-            num_tokens,
+            scale_rows,
             b_rsrc,
             sb_rsrc,
             fd2_voffsets,

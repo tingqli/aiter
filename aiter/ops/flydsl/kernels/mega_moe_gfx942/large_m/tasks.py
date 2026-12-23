@@ -21,6 +21,7 @@ from flydsl.expr.typing import Vector as Vec
 
 from ..atomic import lane0_add, spin_ge
 from ..comm import SCHED_EXPECTED, layout
+from ..exchange import tile_done_fn, x_wait_fn
 from ..hw import _u as _uniform
 from ..mega import OOB_OFFSET
 from ..mem import _load_i32, _rsrc_of, raw_load, raw_store
@@ -39,6 +40,7 @@ def tasks(
     a1_token=False,
     act="silu",
     situ=(1.0, 1.0),
+    sdma=False,
     **shape,
 ):
     """large_M's GEMM tasks -> SimpleNamespace(gateup, down, gate_tiles, down_tiles) for
@@ -47,7 +49,8 @@ def tasks(
     done counters and scale flag a task uses: 256 (large_M: a task is a block) or 128
     (hybrid: a task spans two blocks, ``block`` the first); ``a2s``: the argument of the
     transposed a2 scales; ``a1_token``: one A scale per token (else per 128-K group);
-    ``act`` / ``situ``: GEMM1's activation (gateup_task_emitter's)."""
+    ``act`` / ``situ``: GEMM1's activation (gateup_task_emitter's); ``sdma``: with the
+    SDMA exchange (``main.tasks``'), x and its scales at the rows' gu."""
     H, topk, e_local, npes = shape["H"], shape["topk"], shape["e_local"], shape["npes"]
     token_shift = shape["token_shift"]
     KB = H // 128
@@ -55,13 +58,16 @@ def tasks(
     PER = SORT_BLOCK_M // block_m  # blocks per task
     assert PER in (1, 2), block_m
     gateup = gateup_task_emitter(
-        I, H, topk, e_local, float(swiglu_limit), wide, a1_token, act, situ
+        I, H, topk, e_local, float(swiglu_limit), wide, a1_token, act, situ, sdma
     )
     down = down_task_emitter(H, I, topk, e_local, token_shift, wide)
     # Closures must hold the emitters themselves: FlyDSL's cache key only recurses into
     # callable closure values.
     emit_gateup, emit_down = gateup.emit, down.emit
     NG = gateup.n_tiles
+    X_ROWS = npes << token_shift  # sdma: x rows of every rank's tokens
+    if sdma:
+        x_wait, tile_done = x_wait_fn(e_local), tile_done_fn(e_local)
     # The transpose: each thread copies half a row's scales, KB / 2 dwords, with
     # dwordx4 loads and a dwordx2 for the rest (KB 28: 3 + 1).
     HALF = KB // 2
@@ -97,13 +103,16 @@ def tasks(
                 has_side_effects=True,
             )
         )
-        src = _rsrc_of(t.a["pRecvScale"], rows * (KB * 4))
+        src = _rsrc_of(t.a["pRecvScale"], (X_ROWS if sdma else rows) * (KB * 4))
         dst = _rsrc_of(t.a["pRecvScaleT"], rows * (KB * 4))
         row = t.tid % SORT_BLOCK_M
         half = _uniform(t.tid // SORT_BLOCK_M)
         sorted_row = row0 + row
+        x_row = sorted_row
+        if const_expr(sdma):
+            x_row = _load_i32(_rsrc_of(t.a["pGuIds"], rows * 4), sorted_row * 4)
         src_offset = (row < expected).select(
-            sorted_row * (KB * 4) + half * (KB * 2), fx.Int32(OOB_OFFSET)
+            x_row * (KB * 4) + half * (KB * 2), fx.Int32(OOB_OFFSET)
         )
         words = []
         for p in range_constexpr(len(LOADS)):
@@ -144,6 +153,8 @@ def tasks(
                 if tile == 0:
                     for i in range_constexpr(PER):
                         spin_ge(arrived[i], rows[i], "one-as")
+                    if const_expr(sdma):
+                        x_wait(a, block)
                 else:
                     spin_ge(scaled, 1, "agent-one-as")
         gpu.barrier()
@@ -161,7 +172,7 @@ def tasks(
             a["pRecvScale" if a1_token else "pRecvScaleT"],
             a["pW1Scale"],
             a["pGuIds"],
-            t.rows_cap,
+            fx.Int32(X_ROWS) if sdma else t.rows_cap,
             t.rows_cap,
             block * block_m,
             tile,
@@ -205,6 +216,8 @@ def tasks(
             hook,
             rows,
         )
+        if const_expr(sdma):
+            tile_done(a, t.tid, block)
         return holder[0]
 
     return SimpleNamespace(
