@@ -9,10 +9,11 @@ experts' rows into large_M and main tasks; a layer at full capacity closes the r
 default is CI's run, kept short: a kernel compiles on its first call, so the cases share
 their kernels and only full capacity adds its own (the wide and cached-W variants).
 ``--world``, ``--model``, ``--redundant`` and ``--sdma`` take lists (one spawn per
-configuration), the other options add cases. ``--sdma 1`` (4 GPUs, x per 1x128) builds
-the layers with ``sdma=True`` and adds calls in a row without a wait between them.
+configuration), the other options add cases. ``--sdma 1`` (x per 1x128) builds the
+layers with ``sdma=True`` and adds calls in a row without a wait between them.
 
     python3 op_tests/multigpu_tests/test_mega_moe_gfx942.py
+    python3 op_tests/multigpu_tests/test_mega_moe_gfx942.py --model Kimi-K3.1-Pro --sdma 1
     HIP_VISIBLE_DEVICES=2,3,4,5 python3 op_tests/multigpu_tests/test_mega_moe_gfx942.py \\
         --world 4 --model DeepSeek-V4.1-Flash MiMo-V2.6-Flash --sdma 0 1
 """
@@ -495,8 +496,8 @@ def _layer(
 
 def test_refusals(shuffled):
     """What the layer refuses before it allocates or launches anything: a
-    max_tok_per_rank past the plan kernels' routes, the SDMA exchange on 8 ranks or on x
-    per token, a call of more rows than max_tok_per_rank, an ``add_in`` of other rows, x
+    max_tok_per_rank past the plan kernels' routes, the SDMA exchange on x per token, a
+    call of more rows than max_tok_per_rank, an ``add_in`` of other rows, x
     of another width or dtype on small_M; and what prepare_weights
     refuses of ``shuffled`` (this rank's a16w4 weights): NaN scales (e8m0 0xFF, which the
     fd2 form cannot hold; every scale, so that no other check can refuse them) and a
@@ -520,7 +521,7 @@ def test_refusals(shuffled):
             ValueError,
             lambda: _layer(rank, _STATE["weights"], 32768, small_mtpr=0),
         ),
-        "sdma=True on 8 ranks or x per token": (
+        "sdma=True with x per token": (
             ValueError,
             lambda: _layer(
                 rank, _STATE["weights"], MTPR, x_quant="per_token", sdma=True
@@ -729,7 +730,7 @@ def main():
         type=dtypes.str2bool,
         nargs="*",
         default=[False],
-        help="the layers' SDMA exchange, off (0) or on (1: --world 4 only, x per 1x128)",
+        help="the layers' SDMA exchange, off (0) or on (1: x per 1x128)",
     )
     args = parser.parse_args()
     # one spawn of WORLD ranks per configuration
@@ -740,8 +741,6 @@ def main():
         run.sdma = sdma
         if sdma:
             run.x_quant = ["per_1x128"]
-            if world != 4:
-                parser.error("--sdma 1 runs with --world 4")
         _use_model(model, world, redundant)
         if redundant < 0 or E % WORLD:
             parser.error(f"--redundant {redundant}: {E} experts over {WORLD} ranks")

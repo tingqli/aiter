@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
-"""The SDMA exchange of the main and hybrid paths (``sdma=True``, 4 ranks): x rows and
-GEMM2's sums cross the links on the copy engines (``sdma.py``) while the GEMMs run,
+"""The SDMA exchange of the main and hybrid paths (``sdma=True``, 4 or 8 ranks): x rows
+and GEMM2's sums cross the links on the copy engines (``sdma.py``) while the GEMMs run,
 instead of by the producers' stores and GEMM2's BF16 atomics into other ranks' memory. A
 token's x row goes once to every rank that needs it, and its sum over a rank's experts
 comes back as one row.
@@ -71,31 +71,48 @@ from .large_m.util import pack_bf16x2_rne
 from .mega import OOB_OFFSET, P2P_AUX
 from .mem import _load_i32, _rsrc, _rsrc_of, _store, raw_load, raw_store
 
-NPES = 4  # pack_rows and sum_rows hold a dword per rank
-QUEUES = NPES - 1  # queue k goes to rank (me + 1 + k) % NPES
+# The ranks of an instance (NPES): pack_rows and sum_rows hold a dword per rank, one or
+# two dwordx4; a rank has a queue per peer, queue k to rank (me + 1 + k) % NPES.
+EP_SIZES = (4, 8)
 ROW_SHIFT = 14  # X_FLAG, ROW_FLAG: at most 2^14 rows from a rank
 SORT_THREADS = 256  # tokens per workgroup of the sort
 RETURN_KEYS = 2  # keys whose sum rows go home in one COPY
+EPOCH = 0  # the counters' word of the calls done
 
-# A rank's board, the i32 words the other ranks write, by offset: X_COUNT and ROW_COUNT
-# [NPES][MAX_KEYS], the x rows source s sends for keys <= k and the sum rows it takes back
-# for keys <= k; a word per source, 256 bytes apart from the next flag, SORT_FLAG (its
-# counts are there: the epoch), X_FLAG and ROW_FLAG (rows landed).
-X_COUNT, ROW_COUNT = 0, NPES * MAX_KEYS
-SORT_FLAG = 2 * NPES * MAX_KEYS
-X_FLAG, ROW_FLAG = SORT_FLAG + 64, SORT_FLAG + 128
-BOARD_INTS = SORT_FLAG + 192
-# Its own counters: EPOCH, the calls done; PACKED [NPES][MAX_KEYS], x rows packed per
-# destination and key; DONE [MAX_KEYS], GEMM2 tiles done per key; the sort's HIST
-# [TABLES][MAX_KEYS] and SORTED; X_SENT [NPES][MAX_KEYS], x rows to rank q for keys <= k.
-# reset zeroes PACKED up to X_SENT.
-TABLES = 2 * NPES + 2
-EPOCH, PACKED = 0, 64
-DONE = PACKED + NPES * MAX_KEYS
-HIST = DONE + MAX_KEYS
-SORTED = HIST + TABLES * MAX_KEYS
-X_SENT = SORTED + 64
-COUNTER_INTS = X_SENT + NPES * MAX_KEYS
+
+def exchange_layout(NPES):
+    """The i32 offsets of a rank's board and counters over NPES ranks. The board, the
+    words the other ranks write: X_COUNT and ROW_COUNT [NPES][MAX_KEYS], the x rows
+    source s sends for keys <= k and the sum rows it takes back for keys <= k; a word per
+    source, 256 bytes apart from the next flag, SORT_FLAG (its counts are there: the
+    epoch), X_FLAG and ROW_FLAG (rows landed). Its own counters: EPOCH, the calls done;
+    PACKED [NPES][MAX_KEYS], x rows packed per destination and key; DONE [MAX_KEYS],
+    GEMM2 tiles done per key; the sort's HIST [TABLES][MAX_KEYS] and SORTED; X_SENT
+    [NPES][MAX_KEYS], x rows to rank q for keys <= k. reset zeroes PACKED up to X_SENT.
+    KEY_BITS: _key's shifts, for every route the plan takes (131072 a rank) of every
+    rank to one: 544 blocks a queue on 4 ranks, 1040 on 8."""
+    assert NPES in EP_SIZES, NPES
+    o = SimpleNamespace(QUEUES=NPES - 1, TABLES=2 * NPES + 2)
+    o.X_COUNT, o.ROW_COUNT = 0, NPES * MAX_KEYS
+    o.SORT_FLAG = 2 * NPES * MAX_KEYS
+    o.X_FLAG, o.ROW_FLAG = o.SORT_FLAG + 64, o.SORT_FLAG + 128
+    o.BOARD_INTS = o.SORT_FLAG + 192
+    o.PACKED = 64
+    o.DONE = o.PACKED + NPES * MAX_KEYS
+    o.HIST = o.DONE + MAX_KEYS
+    o.SORTED = o.HIST + o.TABLES * MAX_KEYS
+    o.X_SENT = o.SORTED + 64
+    o.COUNTER_INTS = o.X_SENT + NPES * MAX_KEYS
+    o.KEY_BITS = 4 if NPES == 4 else 5
+    return o
+
+
+def _row_waves(H):
+    """Waves of a row's 1 KiB of FP8 x (2 KiB of a BF16 row) each: a 512-column tail
+    (H % 1024) leaves the last one's upper lanes past the row's buffer resource, where
+    loads read 0 and stores are dropped."""
+    assert H % 512 == 0, H
+    return -(-H // 1024)
 
 
 def _reached(address, target):
@@ -114,28 +131,30 @@ def _epoch(a):
     return _word(a["pCounters"], EPOCH) + 1
 
 
-def _key(block, starts, at):
+def _key(block, starts, at, bits):
     """The key of the task whose first block is ``block`` on the rank whose queues start
     at the blocks ``starts[at]`` .. and end at ``starts[at + 8]``: its place there in
-    units of 2^s blocks, for the least s that leaves the longest queue MAX_KEYS keys."""
+    units of 2^s blocks, for the least s that leaves the longest queue MAX_KEYS keys (s
+    at most ``bits``, exchange_layout's KEY_BITS)."""
     longest = (starts[at + 8] + 7) >> 3
     over = (longest - 1) >> (MAX_KEYS.bit_length() - 1)
     shift = fx.Int32(0)
-    # up to 520 blocks a queue (every route of 4 x 16384 tokens, top-8, to one rank)
-    for bit in range_constexpr(4):
+    for bit in range_constexpr(bits):
         shift = shift + (over >= 1 << bit).select(fx.Int32(1), fx.Int32(0))
     return queue_place(block, starts, at) >> shift
 
 
-def x_wait_fn(E_LOCAL):
+def x_wait_fn(E_LOCAL, NPES):
     """x_wait(a, block): wave 0 of a GEMM1 task whose first block is ``block`` waits for
     its x rows from the other ranks (``a``: the mega kernel's arguments)."""
     PLAN_QSTART = layout(E_LOCAL, NPES)["PLAN_QSTART"]
+    ex = exchange_layout(NPES)
+    X_COUNT, X_FLAG, KEY_BITS = ex.X_COUNT, ex.X_FLAG, ex.KEY_BITS
 
     @flyc.jit
     def x_wait(a, block):
         me, board = a["me"], a["pBoard"]
-        key = _key(block, a["pPlan"], PLAN_QSTART + me * 9)
+        key = _key(block, a["pPlan"], PLAN_QSTART + me * 9, KEY_BITS)
         epoch = _epoch(a)
         rows = [_word(board, X_COUNT + s * MAX_KEYS + key) for s in range(NPES)]
         for s in range_constexpr(NPES):
@@ -146,17 +165,19 @@ def x_wait_fn(E_LOCAL):
     return x_wait
 
 
-def tile_done_fn(E_LOCAL):
+def tile_done_fn(E_LOCAL, NPES):
     """tile_done(a, tid, block): the end of a GEMM2 tile of the task whose first block is
     ``block``: once its adds landed, one more tile of its key done."""
     PLAN_QSTART = layout(E_LOCAL, NPES)["PLAN_QSTART"]
+    ex = exchange_layout(NPES)
+    DONE, KEY_BITS = ex.DONE, ex.KEY_BITS
 
     @flyc.jit
     def tile_done(a, tid, block):
         rocdl.s_waitcnt(vmcnt=0)
         gpu.barrier()
         if tid == 0:
-            key = _key(block, a["pPlan"], PLAN_QSTART + a["me"] * 9)
+            key = _key(block, a["pPlan"], PLAN_QSTART + a["me"] * 9, KEY_BITS)
             _atomic_add_at(_addr(a["pCounters"], DONE + key), 1, "one-as")
 
     return tile_done
@@ -174,7 +195,7 @@ def _task_first_block(row, base, total, tail_min, main_only):
     return (within < large * 256).select((base >> 7) + 2 * (within >> 8), block)
 
 
-def compile_sort(E_LOCAL, *, topk, info_row_bits, tail_min=None):
+def compile_sort(E_LOCAL, NPES, *, topk, info_row_bits, tail_min=None):
     """The tokens' order per destination (a workgroup per SORT_THREADS tokens, a token
     per thread): x_row / sum_row [NPES][tcap] (a token's x / sum row at rank q, -1: none;
     at this rank the token itself), pack_order [tcap] (tokens by the first key any
@@ -187,6 +208,10 @@ def compile_sort(E_LOCAL, *, topk, info_row_bits, tail_min=None):
     o = layout(E_LOCAL, NPES)
     PLAN_BASE, PLAN_QSTART = o["PLAN_BASE"], o["PLAN_QSTART"]
     PLAN_WORDS = PLAN_QSTART + NPES * 9
+    ex = exchange_layout(NPES)
+    TABLES, KEY_BITS, HIST, SORTED = ex.TABLES, ex.KEY_BITS, ex.HIST, ex.SORTED
+    X_COUNT, ROW_COUNT, X_SENT = ex.X_COUNT, ex.ROW_COUNT, ex.X_SENT
+    SORT_FLAG = ex.SORT_FLAG
     # The tables: per destination the last key and the first key, the packing order, the
     # summing order.
     FIRST, PACK, SUM = NPES, 2 * NPES, 2 * NPES + 1
@@ -262,7 +287,7 @@ def compile_sort(E_LOCAL, *, topk, info_row_bits, tail_min=None):
                 tail_min,
                 main_only,
             )
-            key = _key(block, lds, PLAN_QSTART + dest * 9)
+            key = _key(block, lds, PLAN_QSTART + dest * 9, KEY_BITS)
             for q in range_constexpr(NPES):
                 there = routed & (dest == q)
                 first[q] = there.select(fx.min(first[q], key), first[q])
@@ -340,11 +365,13 @@ def compile_sort(E_LOCAL, *, topk, info_row_bits, tail_min=None):
                 (packs, pPackRows, pPackOrder, PACK),
                 (sums, pSumRows, pSumOrder, SUM),
             ):
-                raw_store(
-                    Vec.from_elements(rows, fx.Int32).ir_value(),
-                    _rsrc_of(table_rows, num_tokens * (NPES * 4)),
-                    place[j] * (NPES * 4),
-                )
+                rsrc = _rsrc_of(table_rows, num_tokens * (NPES * 4))
+                for c in range_constexpr(NPES // 4):
+                    raw_store(
+                        Vec.from_elements(rows[4 * c : 4 * c + 4], fx.Int32).ir_value(),
+                        rsrc,
+                        place[j] * (NPES * 4) + c * 16,
+                    )
                 _store(order, place[j], token)
 
     return kernel_launcher(sdma_sort_kernel, threads=NT, grid="num_groups")
@@ -363,13 +390,17 @@ def _slots(n, lane):
     return (upto - n) * sdma.SLOT, _u(fx.Int32(last))
 
 
-def _packet_writers(E_LOCAL, *, H, tail_min):
+def _packet_writers(E_LOCAL, NPES, *, H, tail_min):
     """-> (put_x_rows, put_sum_rows, count_tiles). The first two write a wave's queue's
     packets from ``wptr`` on, a lane per key; ``q``: the arguments ``a``, the ``lane``,
     the queue's ``peer`` rank and that rank's ``board``, the call's ``epoch``, the
     queue's ``ring``, ``page`` and ``bell``."""
     o = layout(E_LOCAL, NPES)
     PLAN_BASE, PLAN_QSTART = o["PLAN_BASE"], o["PLAN_QSTART"]
+    ex = exchange_layout(NPES)
+    X_SENT, PACKED, X_FLAG = ex.X_SENT, ex.PACKED, ex.X_FLAG
+    ROW_COUNT, ROW_FLAG = ex.ROW_COUNT, ex.ROW_FLAG
+    DONE, KEY_BITS = ex.DONE, ex.KEY_BITS
     SLOT = sdma.SLOT
     scale_bytes = H // 128 * 4
 
@@ -470,30 +501,33 @@ def _packet_writers(E_LOCAL, *, H, tail_min):
             )
             starts = PLAN_QSTART + me * 9
             for i in range(0, large, 1):
-                key = _key(block + 2 * fx.Int32(i), plan, starts)
+                key = _key(block + 2 * fx.Int32(i), plan, starts, KEY_BITS)
                 _latomic_add(lds, key, H // 256)
             for j in range(0, small, 1):
-                key = _key(block + 2 * large + fx.Int32(j), plan, starts)
+                key = _key(block + 2 * large + fx.Int32(j), plan, starts, KEY_BITS)
                 _latomic_add(lds, key, H // 256)
         gpu.barrier()
 
     return put_x_rows, put_sum_rows, count_tiles
 
 
-def compile_pack(E_LOCAL, *, H, tail_min=None, quant=True):
-    """Workgroup 0 writes the queues' packets, a wave per queue: the x rows first, in a
-    submission of their own (GEMM1's first tasks wait for them), the sum rows once every
-    peer's sort is over. Workgroup 1 + i packs token pack_order[i]: its bf16 row (or,
-    ``quant`` False, its FP8 row and scales) -> the FP8 row and scales in inbox[me] at the
-    token and in outbox[q] at its x row there, then packed[q][key] += 1. One dispatch: the
-    packets need the sort's counts only, so the first rows leave while others are
-    packed."""
-    WAVES = H // 1024
+def compile_pack(E_LOCAL, NPES, *, H, tail_min=None, quant=True):
+    """Workgroup 0 writes the queues' packets, a wave per queue (with more queues than
+    waves, a wave per queue in turn): the x rows first, in a submission of their own
+    (GEMM1's first tasks wait for them), the sum rows once every peer's sort is over.
+    Workgroup 1 + i packs token pack_order[i]: its bf16 row (or, ``quant`` False, its
+    FP8 row and scales) -> the FP8 row and scales in inbox[me] at the token and in
+    outbox[q] at its x row there, then packed[q][key] += 1. One dispatch: the packets
+    need the sort's counts only, so the first rows leave while others are packed."""
+    WAVES = _row_waves(H)
     scale_bytes = H // 128 * 4
+    ex = exchange_layout(NPES)
+    QUEUES, SORT_FLAG, PACKED = ex.QUEUES, ex.SORT_FLAG, ex.PACKED
+    ROUNDS = -(-QUEUES // WAVES)  # queues a wave writes the packets of
     put_x_rows, put_sum_rows, count_tiles = _packet_writers(
-        E_LOCAL, H=H, tail_min=tail_min
+        E_LOCAL, NPES, H=H, tail_min=tail_min
     )
-    assert H % 1024 == 0 and WAVES >= QUEUES and E_LOCAL <= 64 * WAVES
+    assert E_LOCAL <= 64 * WAVES
 
     @fx.struct
     class Shared:
@@ -503,26 +537,31 @@ def compile_pack(E_LOCAL, *, H, tail_min=None, quant=True):
     def write_packets(a, lds):
         tid = fx.Int32(fx.thread_idx.x)
         lane, wave = tid % 64, _u(tid // 64)
-        # the waves past the queues only meet the barriers
-        k = fx.min(wave, fx.Int32(QUEUES - 1))
-        ring, page, bell, done, wptr = sdma.open_queue(_addr(a["pQueues"], 0), k)
-        peer = (a["me"] + 1 + k) & (NPES - 1)
-        q = SimpleNamespace(
-            a=a,
-            lane=lane,
-            peer=peer,
-            board=load_i64_global(_addr(a["pPeerBoard"], peer, 8)),
-            epoch=_epoch(a),
-            ring=ring,
-            page=page,
-            bell=bell,
-        )
-        if wave < QUEUES:
-            wptr = put_x_rows(q, wptr)
+        queues = []
+        for r in range_constexpr(ROUNDS):
+            k = wave if r == 0 else wave + r * WAVES
+            # the waves past the queues only meet the barriers
+            kk = fx.min(k, fx.Int32(QUEUES - 1))
+            ring, page, bell, done, wptr = sdma.open_queue(_addr(a["pQueues"], 0), kk)
+            peer = (a["me"] + 1 + kk) & (NPES - 1)
+            q = SimpleNamespace(
+                a=a,
+                lane=lane,
+                peer=peer,
+                board=load_i64_global(_addr(a["pPeerBoard"], peer, 8)),
+                epoch=_epoch(a),
+                ring=ring,
+                page=page,
+                bell=bell,
+            )
+            if k < QUEUES:
+                wptr = put_x_rows(q, wptr)
+            queues.append((k, q, done, wptr))
         count_tiles(a, tid, lds)
-        if wave < QUEUES:
-            _reached(_addr(a["pBoard"], SORT_FLAG + peer), q.epoch)
-            put_sum_rows(q, wptr, lds[lane], done)
+        for k, q, done, wptr in queues:
+            if k < QUEUES:
+                _reached(_addr(a["pBoard"], SORT_FLAG + q.peer), q.epoch)
+                put_sum_rows(q, wptr, lds[lane], done)
 
     @flyc.jit
     def pack(a, place):
@@ -531,8 +570,10 @@ def compile_pack(E_LOCAL, *, H, tail_min=None, quant=True):
         me, tcap = a["me"], a["tcap"]
         token = _u(a["pPackOrder"][place])
         rows_rsrc = _rsrc_of(a["pPackRows"], tcap * (NPES * 4))
-        cells = Vec(raw_load(T.i32x4, rows_rsrc, place * (NPES * 4)))
-        cells = [_u(fx.Int32(cells[q])) for q in range(NPES)]
+        cells = []
+        for c in range_constexpr(NPES // 4):
+            part = Vec(raw_load(T.i32x4, rows_rsrc, place * (NPES * 4) + c * 16))
+            cells += [_u(fx.Int32(part[q])) for q in range(4)]
         # 16 columns per lane, 8 lanes per 128-column group
         col = wave * 1024 + lane * 16
         group = wave * 8 + lane // 8
@@ -602,13 +643,15 @@ def compile_pack(E_LOCAL, *, H, tail_min=None, quant=True):
     )
 
 
-def compile_sum(*, H):
+def compile_sum(*, H, NPES):
     """out[t] = acc[me][t] + the landed rows of t + add_in[t] (an i64 address, 0: none;
     LLVM takes a pointer argument for non-null), summed in FP32 and rounded once to BF16:
     ``num_groups`` persistent workgroups take the tokens in sum_order, the order the rows
     land in; then the first one waits until this rank's queues are idle."""
-    WAVES = H // 1024
+    WAVES = _row_waves(H)
     row_bytes = 2 * H
+    ex = exchange_layout(NPES)
+    QUEUES, ROW_FLAG = ex.QUEUES, ex.ROW_FLAG
 
     @flyc.jit
     def rows_landed(a, epoch, rows):
@@ -632,9 +675,12 @@ def compile_sum(*, H):
         for i in range(fx.Int32(fx.block_idx.x), a["num_tokens"], num_groups):
             place = fx.Int32(i)
             token = a["pSumOrder"][place]
-            cells = Vec(raw_load(T.i32x4, rows_rsrc, place * (NPES * 4)))
+            parts = [
+                Vec(raw_load(T.i32x4, rows_rsrc, place * (NPES * 4) + c * 16))
+                for c in range_constexpr(NPES // 4)
+            ]
             token = _u(token)
-            rows = [_u(fx.Int32(cells[q])) for q in range(NPES)]
+            rows = [_u(fx.Int32(p[q])) for p in parts for q in range(4)]
             if wave == 0:
                 rows_landed(a, epoch, rows)
             # No L1 invalidation: a landed row is read once, here, after its flag, and
@@ -664,9 +710,11 @@ def compile_sum(*, H):
         # One poller per queue: with every workgroup of the reset (1216) polling its
         # page the copies still running crawled, and calls took 1.3 to 3 times as long
         # (MI300X).
-        if (fx.Int32(fx.block_idx.x) == 0) & (wave < QUEUES):
-            page = load_i64_global(_addr(a["pQueues"], wave * 4 + 1, 8))
-            _reached(page + sdma.DONE, _sys_load_at(page + sdma.WPTR))
+        for r in range_constexpr(-(-QUEUES // WAVES)):
+            k = wave if r == 0 else wave + r * WAVES
+            if (fx.Int32(fx.block_idx.x) == 0) & (k < QUEUES):
+                page = load_i64_global(_addr(a["pQueues"], k * 4 + 1, 8))
+                _reached(page + sdma.DONE, _sys_load_at(page + sdma.WPTR))
 
     pointers = ("pOut", "pAcc", "pLand", "pSumOrder", "pSumRows", "pBoard", "pQueues")
     return kernel_launcher(
@@ -679,13 +727,16 @@ def compile_sum(*, H):
     )
 
 
-def compile_reset(*, H):
+def compile_reset(*, H, NPES):
     """The end of a call, this rank's queues idle: ``num_groups`` persistent workgroups
     zero the rows of acc the call used; workgroup 0 zeroes the counters, sets the flags
     the other ranks' queues wrote (the call's last ones landed: a task or a token waited
     for them) to the call's epoch and advances the epochs."""
-    WAVES = H // 1024
+    WAVES = _row_waves(H)
     row_bytes = 2 * H
+    ex = exchange_layout(NPES)
+    ROW_COUNT, PACKED, X_SENT = ex.ROW_COUNT, ex.PACKED, ex.X_SENT
+    X_FLAG, ROW_FLAG = ex.X_FLAG, ex.ROW_FLAG
 
     def sdma_reset_kernel(
         pAcc: fx.Pointer,

@@ -345,3 +345,70 @@ tails、1024 满容量）各 30 项检查全部通过。
 ### 代码风格
 
 black 26.10.1 与 ruff 0.16.0（CI 的 pin）检查所有改动与新增的 Python 文件，全部通过。
+
+## 13. SDMA 交换（`sdma=True`）
+
+参考 luocheng25/aiter `d4e097f35`：x 行和专家输出的和改由 SDMA 在 GEMM 期间跨卡搬运。该提交只支持
+EP4（在 DeepSeek-V4.1-Flash 上测过），而 Kimi-K3.1-Pro 只能跑 EP8：EP4 时每卡 w1 为 2.3 GiB，超过
+i32 偏移的 2 GiB 上限；1.56 TB 的权重也放不进 4×256 GB。所以要做两件事：把交换扩到 8 卡，并支持
+H % 1024 = 512。
+
+### 改动
+
+分支 `tq/megamoe-kimi31pro-sdma`：先 cherry-pick `d4e097f35`（作者 Luo Cheng），再加本节的改动。
+cherry-pick 与 Kimi 改动的冲突只在参数列表和 docstring，两边都保留。
+
+- `exchange.py`：
+  - board 与 counters 的偏移按 NPES 计算（`exchange_layout`）。NPES=4 时取值与原来相同。
+  - pack_rows 与 sum_rows 每个 token 占 NPES 个 dword，EP8 时用两个 dwordx4 读写。
+  - `_key` 的移位位数：EP4 为 4，EP8 为 5。最坏情况是 8 卡 × 131072 条路由全部发往同一张卡，
+    再加上每个专家的补齐，每个 queue 最多 1040 个 block。
+  - EP8 每卡有 7 条 SDMA queue，多于 pack kernel 的 wave 数（H/1024 向上取整，Kimi 为 4）。
+    workgroup 0 的每个 wave 因此要依次写好几条 queue 的 packet；sum 结束时的空闲轮询也同样按
+    wave 分摊。
+  - H=3584：pack、sum、reset 的 wave 数向上取整。最后一个 wave 的高 32 个 lane 落在行的 buffer
+    resource 之外，读到 0，写入被丢弃，不需要显式 mask。
+- `main.py`、`large_m/tasks.py`、`host.py`：把 NPES 传给 exchange 的各个构造函数；`SdmaRows`
+  按 NPES 分配 board 和 counters。
+- `mega_moe.py`、测试与 bench：`sdma=True` 不再限定 4 卡，但仍只支持 x per 1x128。
+
+### 硬件前提（本机 8× MI325X）
+
+每卡有 16 个 SDMA engine：2 个 PCIe，14 个 xGMI。KFD 给每条 xGMI 链路推荐的 engine 互不相同
+（每卡 7 个），所以 EP8 每卡 7 条 queue 能各占一个 engine。
+
+### 已验证
+
+以下“cherry-pick 后”指本节改动之前、只合入 `d4e097f35` 的那个提交。
+
+- EP4，DeepSeek-V4.1-Flash（mtpr 1000 / 16384）：26 个 sdma kernel 的 final ISA 与 cherry-pick 后
+  逐字节相同。这 26 个包括 main 与 hybrid（各含 cached-W）、plan、sort、pack、sum、reset。
+- 默认路径（`sdma=False`）：Kimi 与 DeepSeek-V4-Flash 的 EP8 kernel（各 15 个）与 `7dbafc57e`
+  逐字节相同。
+- EP4 实跑（GPU 4–7）：`--world 4 --model DeepSeek-V4.1-Flash MiMo-V2.6-Flash --sdma 1`，
+  216 项检查全部通过。cherry-pick 后的代码在 MI325X 上跑 DeepSeek-V4.1-Flash 也是 108 项全部通过。
+- EP8 compile-only：Kimi（mtpr 1000，以及 8192 的 wide 版本）、DeepSeek-V4-Flash、DeepSeek-V4.1-Flash
+  的 sdma kernel 全部能编译。寄存器使用如下，格式为 VGPR spill / SGPR spill / scratch 字节：
+
+  | kernel | Kimi EP8 | 参考：DeepSeek-V4.1-Flash EP4 |
+  |---|---|---|
+  | main | 0 / 0 / 0 | 0 / 0 / 0 |
+  | hybrid | 1 / 392 / 8（wide：2 / 250 / 12） | 3 / 236 / 16 |
+  | pack | 4 / 7–8 / 20（只出现在 workgroup 0 写 packet 的路径；逐 token 打包没有 spill） | 0 / 0 / 0 |
+  | sort | 0 / 218–222 / 0（VGPR 85） | 0 / 0 / 0（VGPR 41） |
+  | sum | 0 / 33 / 0（VGPR 115） | 0 / 0 / 0（VGPR 55） |
+  | reset | 0 / 0 / 0 | 0 / 0 / 0 |
+
+### 待做（需要 8 张空闲 GPU）
+
+本次提交时 GPU 0 和 GPU 3 被容器外的进程占用（显存约 96%），8 卡 NCCL 初始化失败
+（`hipIpcGetMemHandle`），因此 EP8 还没有实跑过。
+
+- 正确性：`python3 op_tests/multigpu_tests/test_mega_moe_gfx942.py --model Kimi-K3.1-Pro --sdma 0 1`
+- 性能：在相同用例上比较 `sdma=False` 与 `sdma=True`（main 与 hybrid，每卡 128–8192 行，外加几个
+  各卡行数不均的用例），分两种测法：
+  - 连续调用：中位数，取最慢的卡。
+  - 冷缓存：`bench_mega_moe_gfx942.py --model Kimi-K3.1-Pro --cases extend:N ... --configs main sglang --layers 4 --mtp 0`，
+    加或不加 `--sdma`。
+- Kimi 的 shared expert 作用在 7168 维的 hidden 上，不在 latent 空间，因此不能用 `add_in` 加到
+  latent 输出里。

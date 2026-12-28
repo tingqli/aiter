@@ -238,15 +238,16 @@ class SdmaRows:
 
         L, H, n = layer, layer.model_dim, layer.world_size
         tcap = 1 << L.token_shift
-        assert n == exchange.NPES and tcap <= 1 << exchange.ROW_SHIFT, (n, tcap)
+        assert n in exchange.EP_SIZES and tcap <= 1 << exchange.ROW_SHIFT, (n, tcap)
+        words = exchange.exchange_layout(n)
         inbox, outbox = (symmetric((n, tcap, H), torch.uint8) for _ in range(2))
         inbox_scale, outbox_scale = (
             symmetric((n, tcap, L.x_groups), torch.float32) for _ in range(2)
         )
         acc, land = (symmetric((n, tcap, H), torch.bfloat16) for _ in range(2))
         gu = symmetric((rows,), torch.int32)
-        board = symmetric((exchange.BOARD_INTS,), torch.int32)
-        counters = symmetric((exchange.COUNTER_INTS,), torch.int32)
+        board = symmetric((words.BOARD_INTS,), torch.int32)
+        counters = symmetric((words.COUNTER_INTS,), torch.int32)
         barrier_all()
         dev = acc.device
 
@@ -444,7 +445,7 @@ class ExtendRuntime:
             from . import exchange
 
             row_bits = comm.row_bits(L.experts, self.wide)
-            e = {"E_LOCAL": e_local, **tasks}
+            e = {"E_LOCAL": e_local, "NPES": npes, **tasks}
             self.sort_k = launcher(
                 exchange.compile_sort, d, **e, topk=L.topk, info_row_bits=row_bits
             )
@@ -453,8 +454,8 @@ class ExtendRuntime:
                 launcher(exchange.compile_pack, d, **e, H=H, quant=quant)
                 for quant in (True, False)
             )
-            self.sum_k = launcher(exchange.compile_sum, d, H=H)
-            self.reset_k = launcher(exchange.compile_reset, d, H=H)
+            self.sum_k = launcher(exchange.compile_sum, d, H=H, NPES=npes)
+            self.reset_k = launcher(exchange.compile_reset, d, H=H, NPES=npes)
         producers, lag = PRODUCERS, LAG
         if sdma is not None:
             producers, lag = SDMA_PRODUCERS, SDMA_LAG

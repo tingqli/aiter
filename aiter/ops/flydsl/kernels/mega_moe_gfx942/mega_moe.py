@@ -8,7 +8,7 @@ kernel (``mega.py``) and finish per call, on shared row buffers; small_M
 (``small_m.py``) one kernel per decode-sized call, which needs the whole GPU.
 ``forward(..., counts=)`` takes the path ``route_policy`` (``routes.py``) picks for
 every rank's rows. Every rank builds the same instances in the same order and makes the
-same calls; a rank can receive every route, so none is dropped. With ``sdma=True`` (EP4)
+same calls; a rank can receive every route, so none is dropped. With ``sdma=True``
 the copy engines move x and the experts' sums between the ranks while the GEMMs run
 (``exchange.py``), on main and the hybrid path.
 
@@ -134,13 +134,13 @@ class MegaMoEGfx942:
     (clamped by ``swiglu_limit``) or "situv2" (``situ_beta``, ``situ_linear_beta``;
     no clamp). The waits across XCDs invalidate only
     the L1: they need local VRAM mapped MTYPE_RW (amdgpu.mtype_local=0, the default),
-    whose L2 lines probes keep coherent. ``sdma`` (off by default; EP4, x per 1x128): x
-    and the experts' sums cross the ranks' links by SDMA. Against the default (MI300X,
-    DeepSeek-V4.1-Flash, uniform routing, calls back to back) 8-15% faster at 3072 to
-    16384 tokens per rank, 24-27% with only one or two ranks prefilling 4096 or 8192,
-    but 1-2% slower at 1024 and 2048 and 6-7% at 128 to 512: the last sums cross after
-    the last GEMM. It needs a KFD that makes a queue on a given engine (one per peer and
-    instance); not run on MI308X."""
+    whose L2 lines probes keep coherent. ``sdma`` (off by default; x per 1x128): x and
+    the experts' sums cross the ranks' links by SDMA, a queue per peer. Against the
+    default (MI300X, EP4 DeepSeek-V4.1-Flash, uniform routing, calls back to back) 8-15%
+    faster at 3072 to 16384 tokens per rank, 24-27% with only one or two ranks
+    prefilling 4096 or 8192, but 1-2% slower at 1024 and 2048 and 6-7% at 128 to 512:
+    the last sums cross after the last GEMM. It needs a KFD that makes a queue on a
+    given engine (one per peer and instance); not run on MI308X."""
 
     # MegaMoEV2's bound weights (callers that assign them get an error, not a no-op)
     _s1_w1 = _bound("_s1_w1", "w1")
@@ -211,10 +211,9 @@ class MegaMoEGfx942:
             raise TypeError(f"route_policy {route_policy!r}: expected a RoutePolicy")
         if x_quant not in X_QUANTS:
             raise ValueError(f"x_quant={x_quant!r}: expected one of {X_QUANTS}")
-        if sdma and (world_size != 4 or x_quant != "per_1x128"):
+        if sdma and x_quant != "per_1x128":
             raise ValueError(
-                "sdma=True runs on 4 ranks with x_quant='per_1x128'; got "
-                f"world_size={world_size} x_quant={x_quant!r}"
+                f"sdma=True runs with x_quant='per_1x128'; got x_quant={x_quant!r}"
             )
         mtype = _mtype_local()
         if mtype not in (None, 0):
