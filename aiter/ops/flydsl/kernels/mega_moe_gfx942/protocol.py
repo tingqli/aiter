@@ -6,15 +6,25 @@
 # keeps 3 bits for its rank).
 EP_SIZES = (4, 8)
 # (H, I) -> (routed experts, top-k values): DeepSeek-V4-Flash (top-6), MiMo-V2.6-Flash
-# (top-8), DeepSeek-V4.1-Flash; any layer of these dimensions and top-k runs.
-LAYERS = {(4096, 2048): (256, (6, 8)), (5120, 2304): (384, (6,))}
+# (top-8), DeepSeek-V4.1-Flash, Kimi-K3.1-Pro (its latent MoE: H is
+# routed_expert_hidden_size; top-16); any layer of these dimensions and top-k runs.
+LAYERS = {
+    (4096, 2048): (256, (6, 8)),
+    (5120, 2304): (384, (6,)),
+    (3584, 3072): (896, (16,)),
+}
+# The count exchange (comm.compile_ep_prep): one workgroup, a thread per global expert
+# and per rank.
+PREP_THREADS = 1024
 
 
 def layer_takes(model_dim, inter_dim, experts, topk):
     """Whether (H, I, topk) is in LAYERS with its routed experts plus up to half as many
-    redundant ones (sglang's ``--ep-num-redundant-experts``)."""
+    redundant ones (sglang's ``--ep-num-redundant-experts``), as many as the count
+    exchange's threads take."""
     routed, topks = LAYERS.get((model_dim, inter_dim), (0, ()))
-    return 0 < routed <= experts <= routed + routed // 2 and topk in topks
+    most = min(routed + routed // 2, PREP_THREADS - max(EP_SIZES))
+    return 0 < routed <= experts <= most and topk in topks
 
 
 # A buffer the kernels address by row stays below 2 GiB: byte offsets are i32, and a

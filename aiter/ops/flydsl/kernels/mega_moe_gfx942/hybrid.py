@@ -24,7 +24,16 @@ PARAMS = kernel_params(
 
 
 def build_kernel(
-    *, I, swiglu_limit=0.0, wide=False, bcm1=2, bcm2=2, a1_token=False, **shape
+    *,
+    I,
+    swiglu_limit=0.0,
+    wide=False,
+    bcm1=2,
+    bcm2=2,
+    a1_token=False,
+    act="silu",
+    situ=(1.0, 1.0),
+    **shape,
 ):
     """The hybrid mega kernel launcher (``main.tasks``' arguments; ``bcm1`` / ``bcm2``
     the main tasks' only)."""
@@ -35,6 +44,8 @@ def build_kernel(
         bcm1=bcm1,
         bcm2=bcm2,
         a1_token=a1_token,
+        act=act,
+        situ=situ,
         **shape,
     )
     big = large.tasks(
@@ -44,6 +55,8 @@ def build_kernel(
         block_m=main.BLOCK_M,
         a2s="pA2ScaleT",
         a1_token=a1_token,
+        act=act,
+        situ=situ,
         **shape,
     )
     assert (small.gate_tiles, small.down_tiles) == (big.gate_tiles, big.down_tiles)

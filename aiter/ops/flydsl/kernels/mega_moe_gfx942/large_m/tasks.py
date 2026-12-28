@@ -37,6 +37,8 @@ def tasks(
     block_m=SORT_BLOCK_M,
     a2s="pA2Scale",
     a1_token=False,
+    act="silu",
+    situ=(1.0, 1.0),
     **shape,
 ):
     """large_M's GEMM tasks -> SimpleNamespace(gateup, down, gate_tiles, down_tiles) for
@@ -44,7 +46,8 @@ def tasks(
     up). ``block_m``: the rows of the kernel's blocks, whose expected rows, arrived and
     done counters and scale flag a task uses: 256 (large_M: a task is a block) or 128
     (hybrid: a task spans two blocks, ``block`` the first); ``a2s``: the argument of the
-    transposed a2 scales; ``a1_token``: one A scale per token (else per 128-K group)."""
+    transposed a2 scales; ``a1_token``: one A scale per token (else per 128-K group);
+    ``act`` / ``situ``: GEMM1's activation (gateup_task_emitter's)."""
     H, topk, e_local, npes = shape["H"], shape["topk"], shape["e_local"], shape["npes"]
     token_shift = shape["token_shift"]
     KB = H // 128
@@ -52,15 +55,18 @@ def tasks(
     PER = SORT_BLOCK_M // block_m  # blocks per task
     assert PER in (1, 2), block_m
     gateup = gateup_task_emitter(
-        I, H, topk, e_local, float(swiglu_limit), wide, a1_token
+        I, H, topk, e_local, float(swiglu_limit), wide, a1_token, act, situ
     )
     down = down_task_emitter(H, I, topk, e_local, token_shift, wide)
     # Closures must hold the emitters themselves: FlyDSL's cache key only recurses into
     # callable closure values.
     emit_gateup, emit_down = gateup.emit, down.emit
     NG = gateup.n_tiles
-    # The transpose: each thread copies half a row's scales with dwordx4 loads.
-    assert KB % 8 == 0
+    # The transpose: each thread copies half a row's scales, KB / 2 dwords, with
+    # dwordx4 loads and a dwordx2 for the rest (KB 28: 3 + 1).
+    HALF = KB // 2
+    assert KB % 4 == 0, KB
+    LOADS = [4] * (HALF // 4) + [2] * (HALF % 4 // 2)
 
     def task_rows(a, block):
         """(expected rows of each of the task's blocks, of the task)."""
@@ -99,16 +105,18 @@ def tasks(
         src_offset = (row < expected).select(
             sorted_row * (KB * 4) + half * (KB * 2), fx.Int32(OOB_OFFSET)
         )
-        parts = [
-            Vec(raw_load(T.i32x4, src, src_offset + i * 16))
-            for i in range_constexpr(KB // 8)
-        ]
-        for i in range_constexpr(KB // 2):
+        words = []
+        for p in range_constexpr(len(LOADS)):
+            n = LOADS[p]
+            at = sum(LOADS[:p]) * 4
+            part = Vec(raw_load(T.vec(n, T.i32), src, src_offset + at))
+            words += [part[j] for j in range(n)]
+        for i in range_constexpr(HALF):
             raw_store(
-                parts[i // 4][i % 4].ir_value(),
+                words[i].ir_value(),
                 dst,
                 sorted_row * 4,
-                (half * (KB // 2) + i) * rows * 4,
+                (half * HALF + i) * rows * 4,
                 aux=16,
             )
         rocdl.s_waitcnt(vmcnt=0)

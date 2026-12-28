@@ -40,7 +40,7 @@ from .mem import (
     buffer_store,
     global_typed_ptr,
 )
-from .protocol import ws_layout
+from .protocol import PREP_THREADS, ws_layout
 
 QUEUES = 8  # the mega kernel's task queues (one per XCD, two per XCD on MI308X)
 SCHED_EXPECTED = 16
@@ -57,7 +57,6 @@ SLICE_PER_THREAD = 4
 PLAN_TOTAL = 0
 # send_info: destination row in bits [0, ROW_BITS), global expert above.
 ROW_BITS = 19
-PREP_THREADS = 1024
 PLAN_THREADS = 256
 
 

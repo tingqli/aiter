@@ -109,7 +109,8 @@ def barrier_all():
 class Layer:
     """One rank's MoE layer: ``mtpr`` max_tok_per_rank, ``swiglu_limit`` 0 for none,
     ``cus`` / ``xcds`` the GPU's; ``a1_token``: x quantized with one scale per token
-    (else per 1x128)."""
+    (else per 1x128); ``act``: GEMM1's activation, "silu" or "situv2" with ``situ`` =
+    (beta, linear_beta)."""
 
     rank: int
     world_size: int
@@ -122,6 +123,8 @@ class Layer:
     cus: int
     xcds: int
     a1_token: bool = False
+    act: str = "silu"
+    situ: tuple = (1.0, 1.0)
 
     @property
     def e_local(self):
@@ -314,6 +317,8 @@ class ExtendRuntime:
             "swiglu_limit": float(L.swiglu_limit),
             "wide": self.wide,
             "a1_token": L.a1_token,
+            "act": L.act,
+            "situ": L.situ,
         }
         if hybrid:
             from . import hybrid as engine

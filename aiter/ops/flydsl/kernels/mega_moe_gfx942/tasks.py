@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2024-2026, Advanced Micro Devices, Inc. All rights reserved.
 """The GEMM tasks of the main and the small kernel on ``kloop._make_core``: gemm1 (128
-inter cols of gate + up, SiLU(gate) * up quantized to fp8 a2 per (row, 128 cols)) and
-gemm2 (NO out cols times the route weight, a bf16 tile in LDS for the caller's scatter);
-the accumulators rescale at each 128-K group by the ratio of consecutive scales (LDS
-tables from ``RATIO``; a zero scale acts as 1).
+inter cols of gate + up, SiLU(gate) * up or SiTUv2 quantized to fp8 a2 per (row, 128
+cols)) and gemm2 (NO out cols times the route weight, a bf16 tile in LDS for the
+caller's scatter); the accumulators rescale at each 128-K group by the ratio of
+consecutive scales (LDS tables from ``RATIO``; a zero scale acts as 1).
 """
 
 from types import SimpleNamespace
@@ -15,7 +15,12 @@ from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr.typing import T
 from flydsl.expr.typing import Vector as Vec
 
-from ..act import silu_clamped_mul_batch, silu_mul_batch
+from ..act import (
+    silu_clamped_mul_batch,
+    silu_mul_batch,
+    situ_mul,
+    tanh_via_sigmoid_f32,
+)
 from .cvt import _abs_bits, _amax_floor, _channel_factor, _fp8x4_pack
 from .hw import CM_SC1
 from .kloop import _dispatch_rows, _make_core
@@ -36,8 +41,45 @@ NIW, NC1 = NI // NW, NI // NW // 16  # gemm1 cols per wave, its 16-col blocks
 WT_AUX = CM_SC1  # a2 written through (a gemm2 task on another XCD may read it)
 
 
-def task_context(lds_ptr, H, I, E_LOCAL, BM, ARB, PF, NO, ROWV, LIMIT, LDS_BYTES):
-    """The trace-time constants and LDS views of a kernel's GEMM tasks."""
+def situv2_mul(gates, ups, situ):
+    """SiTUv2 (Kimi-K3.1-Pro's hidden_act "situ") of gate and up values with the
+    compile-time ``situ`` = (beta, linear_beta), no clamp: beta tanh(g / beta)
+    sigmoid(g) * linear_beta tanh(u / linear_beta), as MegaMoEV2's situv2_mul_f32
+    (tanh through sigmoid)."""
+    beta, linear = (float(b) for b in situ)
+    consts = [fx.Float32(v) for v in (beta, 1.0 / beta, linear, 1.0 / linear)]
+    return [
+        situ_mul(g, u, *consts, tanh=tanh_via_sigmoid_f32) for g, u in zip(gates, ups)
+    ]
+
+
+def act_name(act, situ):
+    """Kernel-name suffix of GEMM1's activation: none for SiLU, MegaMoEV2's form for
+    SiTUv2 ("_situv2b4lb25": beta 4, linear_beta 25)."""
+    if act == "silu":
+        return ""
+    assert act == "situv2", act
+    name = f"_situv2b{situ[0]:g}lb{situ[1]:g}"
+    return name.replace(".", "p").replace("-", "m")
+
+
+def task_context(
+    lds_ptr,
+    H,
+    I,
+    E_LOCAL,
+    BM,
+    ARB,
+    PF,
+    NO,
+    ROWV,
+    LIMIT,
+    LDS_BYTES,
+    ACT="silu",
+    SITU=(1.0, 1.0),
+):
+    """The trace-time constants and LDS views of a kernel's GEMM tasks (``ACT``:
+    GEMM1's activation, "silu" or "situv2" with ``SITU`` = (beta, linear_beta))."""
     k = SimpleNamespace(**locals())
     k.NOW, k.NC2 = NO // NW, NO // NW // 16
     k.RATIO, k.G1N, k.G2N = 2 * BM * ARB, H // 128, I // 128
@@ -245,7 +287,9 @@ def gemm1_task(
                 u4 = acc[1, c][mi].load()
                 gv = [fx.Float32(g4[v]) * (rsc[mi] * fac[0, c, v]) for v in range(4)]
                 uv = [fx.Float32(u4[v]) * (rsc[mi] * fac[1, c, v]) for v in range(4)]
-                if const_expr(k.LIMIT > 0):
+                if const_expr(k.ACT == "situv2"):
+                    ys[mi, c] = situv2_mul(gv, uv, k.SITU)
+                elif const_expr(k.LIMIT > 0):
                     ys[mi, c] = silu_clamped_mul_batch(gv, uv, fx.Float32(-k.LIMIT))
                 else:
                     ys[mi, c] = silu_mul_batch(gv, uv)

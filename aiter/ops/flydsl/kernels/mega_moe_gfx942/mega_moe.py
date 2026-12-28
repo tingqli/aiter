@@ -41,6 +41,9 @@ from .routes import HYBRID, MAIN, ROUTES, SMALL_M, RoutePolicy, policy_for
 _XCDS = {304: 8, 80: 4}
 # x's (GEMM1 activation's) FP8 quantization, as aiter's QuantType per_1x128 / per_Token
 X_QUANTS = ("per_1x128", "per_token")
+# GEMM1's gated activations, as MegaMoEV2 names them: SiLU (with swiglu_limit) and
+# SiTUv2 (Kimi-K3.1-Pro's hidden_act "situ": situ_beta, situ_linear_beta, no clamp)
+ACTS = ("silu", "situv2")
 
 
 def device_cus():
@@ -55,9 +58,10 @@ def eligible(
     *, world_size, model_dim, inter_dim, experts, topk, quant="a8w4", act="silu"
 ):
     """Whether this build runs the layer: gfx942 with 304 or 80 CUs, EP4 / EP8, a8w4
-    silu, the MoE layer of DeepSeek-V4-Flash, MiMo-V2.6-Flash or DeepSeek-V4.1-Flash
-    (``protocol.layer_takes``; up to half as many redundant experts, world_size dividing
-    the sum), a rank's w1 below 2 GiB (i32 W offsets)."""
+    silu or situv2, the MoE layer of DeepSeek-V4-Flash, MiMo-V2.6-Flash,
+    DeepSeek-V4.1-Flash or Kimi-K3.1-Pro (``protocol.layer_takes``; up to half as many
+    redundant experts, world_size dividing the sum), a rank's w1 below 2 GiB (i32 W
+    offsets)."""
     from aiter.jit.utils.chip_info import get_gfx_runtime
 
     if world_size not in EP_SIZES or experts % world_size or quant != "a8w4":
@@ -69,7 +73,7 @@ def eligible(
         and device_cus() in _XCDS
         and layer_takes(model_dim, inter_dim, experts, topk)
         and w1_bytes < BUFFER_BYTES_MAX
-        and act == "silu"
+        and act in ACTS
     )
 
 
@@ -123,7 +127,9 @@ class MegaMoEGfx942:
     the policy has no hybrid), never small_M. ``x_quant``: x's FP8 scales, "per_1x128"
     (one per 128 columns) or "per_token" (one per row, every path;
     ``forward_prequant`` then takes scales [T, 1]). ``check_route`` (debugging) has
-    every call compare the ranks' paths first. The waits across XCDs invalidate only
+    every call compare the ranks' paths first. ``act``: GEMM1's activation, "silu"
+    (clamped by ``swiglu_limit``) or "situv2" (``situ_beta``, ``situ_linear_beta``;
+    no clamp). The waits across XCDs invalidate only
     the L1: they need local VRAM mapped MTYPE_RW (amdgpu.mtype_local=0, the default),
     whose L2 lines probes keep coherent."""
 
@@ -150,6 +156,8 @@ class MegaMoEGfx942:
         quant="a8w4",
         act="silu",
         swiglu_limit=0.0,
+        situ_beta=1.0,
+        situ_linear_beta=1.0,
         small_m_mtprs=(),
         large_m_enabled=None,
         route_policy=None,
@@ -166,10 +174,11 @@ class MegaMoEGfx942:
             act=act,
         ):
             raise ValueError(
-                "MegaMoEGfx942 runs gfx942 (304 or 80 CUs), EP4 or EP8, a8w4 silu, "
-                "H 4096, I 2048, 256 experts, top-6 or top-8, or H 5120, I 2304, "
-                "384 experts, top-6 (plus up to half as many redundant experts), a "
-                "rank's w1 below 2 GiB; got "
+                "MegaMoEGfx942 runs gfx942 (304 or 80 CUs), EP4 or EP8, a8w4 silu or "
+                "situv2, H 4096, I 2048, 256 experts, top-6 or top-8, H 5120, I 2304, "
+                "384 experts, top-6, or H 3584, I 3072, 896 experts, top-16 (plus up "
+                "to half as many redundant experts, 1016 in all), a rank's w1 below 2 "
+                "GiB; got "
                 f"world_size={world_size} "
                 f"model_dim={model_dim} inter_dim={inter_dim} experts={experts} "
                 f"topk={topk} quant={quant} act={act}"
@@ -178,6 +187,16 @@ class MegaMoEGfx942:
             raise ValueError(f"max_tok_per_rank={max_tok_per_rank} must be positive")
         if swiglu_limit < 0:
             raise ValueError(f"swiglu_limit={swiglu_limit} must be non-negative")
+        situ = (float(situ_beta), float(situ_linear_beta))
+        if act == "situv2":
+            if swiglu_limit > 0:
+                raise ValueError("situv2 runs without a clamp: swiglu_limit must be 0")
+            if not all(0 < b < float("inf") for b in situ):
+                raise ValueError(f"situ_beta, situ_linear_beta {situ}: expected > 0")
+        elif situ != (1.0, 1.0):
+            raise ValueError(
+                f"situ_beta, situ_linear_beta {situ} are situv2's, not {act}'s"
+            )
         if route_policy is not None and not isinstance(route_policy, RoutePolicy):
             raise TypeError(f"route_policy {route_policy!r}: expected a RoutePolicy")
         if x_quant not in X_QUANTS:
@@ -227,6 +246,8 @@ class MegaMoEGfx942:
             self._cus,
             self._xcds,
             x_quant == "per_token",
+            act,
+            situ,
         )
         self._no_route = torch.full((), -1, dtype=torch.int32, device=self.dev)
         self._weights = {}

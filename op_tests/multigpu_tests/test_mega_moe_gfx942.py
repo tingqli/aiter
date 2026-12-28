@@ -39,6 +39,7 @@ import torch.nn.functional as F
 import aiter
 from aiter import dtypes
 from aiter.jit.utils.chip_info import get_gfx_runtime
+from aiter.moev2.reference.torch_moe import situv2
 from aiter.ops.shuffle import shuffle_scale_a16w4, shuffle_weight_a16w4
 from aiter.test_common import benchmark, checkAllclose, run_perftest
 from aiter.utility import fp4_utils
@@ -54,11 +55,19 @@ WORLD_TOKENS = {
     4: [(37, 1, 128, 0), (300, 999, 0, 700)],
 }
 # Each model's MoE layer: H, I, experts, top-k, activation, swiglu_limit (0: no clamp).
+# Kimi-K3.1-Pro's routed experts run in its latent space (H: routed_expert_hidden_size).
 MODELS = {
     "DeepSeek-V4-Flash": (4096, 2048, 256, 6, "silu", 10.0),
     "DeepSeek-V4.1-Flash": (5120, 2304, 384, 6, "silu", 10.0),
     "MiMo-V2.6-Flash": (4096, 2048, 256, 8, "silu", 0.0),
+    "Kimi-K3.1-Pro": (3584, 3072, 896, 16, "situv2", 0.0),
 }
+# SiTUv2's (beta, linear_beta): Kimi-K3.1-Pro's activation_situ_beta and
+# activation_situ_linear_beta.
+SITU_BETAS = (4.0, 25.0)
+# Routes per rank the plan kernels take (host.ExtendRuntime.check_capacity):
+# max_tok_per_rank * top-k.
+PLAN_ROUTES = 131072
 H, I, E, TOPK, ACT, SWIGLU_LIMIT = MODELS["DeepSeek-V4-Flash"]
 E_LOCAL = E // WORLD
 # Not a power of two: max_tok_per_rank is a hard limit below the capacity (1024).
@@ -196,10 +205,13 @@ def run_torch(x, wts, ids, tokens, rank, ref_weights):
         inp = x_all[rows].float()
         gate = inp @ w1[e, :I].T
         up = inp @ w1[e, I:].T
-        if SWIGLU_LIMIT > 0:
-            gate = gate.clamp(max=SWIGLU_LIMIT)
-            up = up.clamp(-SWIGLU_LIMIT, SWIGLU_LIMIT)
-        act = F.silu(gate) * up
+        if ACT == "situv2":
+            act = situv2(gate, up, *SITU_BETAS)
+        else:
+            if SWIGLU_LIMIT > 0:
+                gate = gate.clamp(max=SWIGLU_LIMIT)
+                up = up.clamp(-SWIGLU_LIMIT, SWIGLU_LIMIT)
+            act = F.silu(gate) * up
         down = act @ w2[e].T
         out.index_add_(0, rows, down * wts_all[rows, slots, None])
     dist.all_reduce(out)
@@ -415,6 +427,11 @@ def _layer(rank, weights, mtpr, small_mtpr=SMALL_MTPR, policy=None, x_quant=None
         max_tok_per_rank=mtpr,
         act=ACT,
         swiglu_limit=SWIGLU_LIMIT,
+        **(
+            dict(zip(("situ_beta", "situ_linear_beta"), SITU_BETAS))
+            if ACT == "situv2"
+            else {}
+        ),
         small_m_mtprs=(small_mtpr,),
         route_policy=policy,
         x_quant=x_quant or _STATE.get("x_quant", "per_1x128"),
@@ -618,10 +635,11 @@ def main():
         "--mtpr",
         type=int,
         nargs="*",
-        default=[16384],
-        help="max_tok_per_rank of the full-capacity layers (16384, the plan kernels' "
-        "limit: there the receive rows pass 2 GiB on 8 ranks, and on 4 at top-8, the "
-        "wide kernels)",
+        default=None,
+        help="max_tok_per_rank of the full-capacity layers (default: the plan kernels' "
+        "limit, the largest power of two of at most 131072 routes per rank: 16384 at "
+        "top-6 and top-8, 8192 at top-16; there the receive rows pass 2 GiB on 8 ranks, "
+        "and on 4 at top-8, the wide kernels)",
     )
     parser.add_argument(
         "-r",
@@ -649,6 +667,7 @@ def main():
         if redundant < 0 or E % WORLD:
             parser.error(f"--redundant {redundant}: {E} experts over {WORLD} ranks")
         run.tokens = args.tokens or WORLD_TOKENS[WORLD]
+        run.mtpr = args.mtpr or [1 << (PLAN_ROUTES // TOPK).bit_length() - 1]
         for tokens in run.tokens:
             ok = isinstance(tokens, tuple) and len(tokens) == WORLD
             if not ok or max(tokens) > MTPR:

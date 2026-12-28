@@ -2,10 +2,10 @@
 # Copyright (C) 2024-2026, Advanced Micro Devices, Inc. All rights reserved.
 
 """large_M's GateUp task: 256 sorted rows x 128 gate + 128 up columns of one expert;
-SiLU(gate) * up (clamped by swiglu_limit) quantized to FP8 per (row, 128 columns) into
-a2 [blocks * 256, I] (scales [I/128, blocks * 256]), written through (sc1) from LDS in
-8 full rows x 128 B per dwordx4 store. B packets gate0, gate1, up0, up1 (64 rows each)
-keep every wave's gate (and up) columns contiguous.
+SiLU(gate) * up (clamped by swiglu_limit) or SiTUv2 quantized to FP8 per (row, 128
+columns) into a2 [blocks * 256, I] (scales [I/128, blocks * 256]), written through (sc1)
+from LDS in 8 full rows x 128 B per dwordx4 store. B packets gate0, gate1, up0, up1 (64
+rows each) keep every wave's gate (and up) columns contiguous.
 """
 
 import functools
@@ -21,6 +21,7 @@ from ..cvt import _abs_bits, _amax_floor
 from ..hw import _sched_fence
 from ..hw import _u as _uniform
 from ..mem import _rsrc_of, _store, raw_load, raw_store
+from ..tasks import situv2_mul
 from .kloop import (
     B_BASE,
     M_SLICES,
@@ -48,15 +49,25 @@ STORE_AUX = 16
 
 @functools.cache
 def gateup_task_emitter(
-    inter_dim, hidden_dim, topk, e_local, swiglu_limit=0.0, wide=False, a1_token=False
+    inter_dim,
+    hidden_dim,
+    topk,
+    e_local,
+    swiglu_limit=0.0,
+    wide=False,
+    a1_token=False,
+    act="silu",
+    situ=(1.0, 1.0),
 ):
     """One GateUp task -> SimpleNamespace(n_tiles, emit); emit(lds, pA, pB, pC, pScaleC,
     pScaleA, pScaleB, pSortedIds, num_tokens, rows_cap, row0, n_tile, expert, tid,
     epilog_hook, rows) runs N tile ``n_tile`` of the 256-row block from sorted row
     ``row0`` on (of ``rows_cap``); ``rows``: the block's valid rows. swiglu_limit > 0:
-    SiLU(min(gate, limit)) * clamp(up, -limit, limit). ``wide``: pA and pC (a2) of 2 GiB
-    or more, from a 64-bit base per block (sorted IDs = rows). pScaleA: the A scales
-    [K/128, rows], or with ``a1_token`` one per row [rows] (applied in the epilogue).
+    SiLU(min(gate, limit)) * clamp(up, -limit, limit). ``act`` "situv2": SiTUv2 with
+    ``situ`` = (beta, linear_beta) instead (tasks.situv2_mul). ``wide``: pA and pC (a2)
+    of 2 GiB or more, from a 64-bit base per block (sorted IDs = rows). pScaleA: the A
+    scales [K/128, rows], or with ``a1_token`` one per row [rows] (applied in the
+    epilogue).
     """
     I, K = inter_dim, hidden_dim
     KB = K // 128
@@ -221,6 +232,13 @@ def gateup_task_emitter(
                 result.append(gate * inverse * up)
             return result
 
+        def gated_act(gate_values, up_values):
+            if const_expr(act == "situv2"):
+                result = situv2_mul(gate_values, up_values, situ)
+            else:
+                result = silu_mul(gate_values, up_values)
+            return result
+
         def row_max(row):
             """The row's amax bits: the max of the column waves' partials."""
             at = ROW_MAX_BASE + row * 4
@@ -234,7 +252,7 @@ def gateup_task_emitter(
         finish()
         values = [
             [
-                silu_mul(
+                gated_act(
                     acc_values(m_slice, gate), acc_values(m_slice, gate_slices + gate)
                 )
                 for gate in range_constexpr(gate_slices)

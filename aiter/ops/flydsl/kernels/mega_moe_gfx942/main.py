@@ -26,7 +26,7 @@ from .mem import (
     lds_vec_load,
     raw_load,
 )
-from .tasks import NI, NW, gemm1_task, gemm2_task, task_context, task_thread
+from .tasks import NI, NW, act_name, gemm1_task, gemm2_task, task_context, task_thread
 
 BLOCK_M = 128
 ARB = 128  # A bytes per row per K tile (one 128-K group)
@@ -60,6 +60,8 @@ def tasks(
     bcm2=2,
     split=False,
     a1_token=False,
+    act="silu",
+    situ=(1.0, 1.0),
     **shape,
 ):
     """The main path's GEMM tasks for inter dim I -> SimpleNamespace(name, shared,
@@ -69,7 +71,7 @@ def tasks(
     ``wide``: receive rows or a2 of 2 GiB or more: A of both GEMMs and the a2 stores
     from a 64-bit base per block. ``split``: tasks.py's (the ratio tables' loads all
     before their stores). ``a1_token``: x has one scale per token (else per 128-K
-    group)."""
+    group). ``act`` / ``situ``: GEMM1's activation (tasks.task_context's)."""
     H, topk, e_local, npes = shape["H"], shape["topk"], shape["e_local"], shape["npes"]
     token_shift = shape["token_shift"]
     BM = BLOCK_M
@@ -82,7 +84,7 @@ def tasks(
     RPS = 64 * NW // 32  # gemm2 scatter rows per pass (32 lanes x 2 cols per row)
     TOKEN_MASK = (1 << token_shift) - 1
     ARRIVED = layout(e_local, npes)["ARRIVED"]
-    assert H % 1024 == 0 and I % NI == 0 and H % NO == 0
+    assert H % 512 == 0 and I % NI == 0 and H % NO == 0
     assert LDS_BYTES <= LDS_BYTES_MAX, LDS_BYTES
     limit = float(swiglu_limit)
 
@@ -92,7 +94,19 @@ def tasks(
 
     def setup(lds):
         return task_context(
-            lds.ab.ptr, H, I, e_local, BM, ARB, PF, NO, ROWV, limit, LDS_BYTES
+            lds.ab.ptr,
+            H,
+            I,
+            e_local,
+            BM,
+            ARB,
+            PF,
+            NO,
+            ROWV,
+            limit,
+            LDS_BYTES,
+            ACT=act,
+            SITU=situ,
         )
 
     def task(t, block):
@@ -266,6 +280,7 @@ def tasks(
             f"_ni{NI}_no{NO}_pf{PF}"
             + ("" if (bcm1, bcm2) == (2, 2) else f"_bcm{bcm1}{bcm2}")
             + (f"_lim{limit:g}".replace(".", "p") if limit else "")
+            + act_name(act, situ)
             + f"_x{shape['xcds']}_n{npes}"
             + ("_wide" if wide else "")
             + ("_a1t" if a1_token else "")
@@ -280,7 +295,16 @@ def tasks(
 
 
 def build_kernel(
-    *, I, swiglu_limit=0.0, wide=False, bcm1=2, bcm2=2, a1_token=False, **shape
+    *,
+    I,
+    swiglu_limit=0.0,
+    wide=False,
+    bcm1=2,
+    bcm2=2,
+    a1_token=False,
+    act="silu",
+    situ=(1.0, 1.0),
+    **shape,
 ):
     """The main path's mega kernel launcher (``tasks``' arguments)."""
     # split ratio loads: DeepSeek-V4.1-Flash, uniform routing, 256 to 1024 rows per
@@ -294,6 +318,8 @@ def build_kernel(
         bcm2=bcm2,
         split=True,
         a1_token=a1_token,
+        act=act,
+        situ=situ,
         **shape,
     )
     return mega_kernel(

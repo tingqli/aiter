@@ -62,7 +62,15 @@ from .protocol import (
     small_max_tiles,
     small_sym_layout,
 )
-from .tasks import NI, NW, gemm1_task, gemm2_task, task_context, task_thread
+from .tasks import (
+    NI,
+    NW,
+    act_name,
+    gemm1_task,
+    gemm2_task,
+    task_context,
+    task_thread,
+)
 
 P2P = CM_SYS | CM_NT  # stores into a rank's (uncached) heap: written through
 NO = 256  # gemm2 output cols per unit
@@ -103,12 +111,15 @@ def ep_mega_small_kernel(
     WPC=1,
     LIMIT=0.0,
     A1_TOKEN=False,
+    ACT="silu",
+    SITU=(1.0, 1.0),
 ):
     """The small kernel for (H, I, top-k), ``E_LOCAL`` experts on each of ``NPES``
     ranks, batches of <= TMAX tokens over all ranks. ``NUM_CU`` / ``XCDS``: 304 / 8 or
     80 / 4; ``BM``: m-tile rows; ``ARB`` / ``PF``: K bytes per A tile / W prefetch
     distance; ``WPC``: workgroups per CU; ``LIMIT``: the swiglu limit (0: none);
-    ``A1_TOKEN``: x quantized with one scale per token (else per 1x128)."""
+    ``A1_TOKEN``: x quantized with one scale per token (else per 1x128); ``ACT`` /
+    ``SITU``: GEMM1's activation (tasks.task_context's)."""
     NT = 64 * NW
     NG, ND = I // NI, H // NO  # gemm1 / gemm2 units per m-tile
     G1N, G2N = H // 128, I // 128  # 128-K scale groups of gemm1 / gemm2
@@ -123,7 +134,9 @@ def ep_mega_small_kernel(
     ROWV = tuple(r for r in (16, 32, 48, 64) if r <= BM)
     MAXT = small_max_tiles(TOPK, TMAX, BM, E_LOCAL)
     A2_ROWS = MAXT * BM
-    CH = H // 1024  # producer: 1 KB fp8 chunks of a row, 16 B per lane
+    # producer: 1 KB fp8 chunks of a row, 16 B per lane; a 512 B last one on lanes 0-31
+    CH = -(-H // 1024)
+    TAIL = CH - 1 if H % 1024 else -1
     VW = NO // 128  # gemm2 scatter: i32 per lane of a row's NO bf16
     UNITS = H // 8  # combine: a bf16 row in 16 B units, NT per pass
     LINE = SMALL_LINE
@@ -131,11 +144,11 @@ def ep_mega_small_kernel(
     O_RX, O_RS, O_RW, O_RID = off["rx"], off["rs"], off["rw"], off["rid"]
     O_RUN, O_DONE, O_CIN, O_CFLAG = off["run"], off["done"], off["cin"], off["cflag"]
     assert BM in (16, 32, 64) and CAP % BM == 0 and TMAX <= 1 << 16, (BM, TMAX)
-    assert H % 1024 == 0 and G1N == 8 * CH and I % NI == 0 and H % NO == 0
+    assert H % 512 == 0 and G1N <= 8 * CH and I % NI == 0 and H % NO == 0
     # a lane per row scale (producers); the plan takes 64 local experts at a time
     assert G1N <= 64, G1N
     PLAN_PASSES = -(-E_LOCAL // 64)
-    assert 1 <= TOPK <= 8 and WPC in (1, 2), (TOPK, WPC)
+    assert 1 <= TOPK <= 16 and WPC in (1, 2), (TOPK, WPC)
     # done[s]: each of source s's P producers adds DONE_UNIT / P (epoch k: k DONE_UNIT)
     DONE_UNIT = 64
     RATIO = (
@@ -156,6 +169,7 @@ def ep_mega_small_kernel(
         f"a8w4_megamoe_small_h{H}_i{I}_k{TOPK}_e{E_LOCAL}_t{TMAX}_bm{BM}_no{NO}"
         f"_a{ARB}_pf{PF}_p{P}_w{WPC}"
         + (f"_lim{LIMIT:g}".replace(".", "p") if LIMIT else "")
+        + act_name(ACT, SITU)
         + ("" if (NUM_CU, XCDS) == (304, 8) else f"_cu{NUM_CU}_x{XCDS}")
         + ("" if NPES == 8 else f"_n{NPES}")
         + ("_a1t" if A1_TOKEN else "")
@@ -168,7 +182,19 @@ def ep_mega_small_kernel(
     def kernel(**args):
         lds_ptr = fx.SharedAllocator().allocate(SharedStorage).peek().raw.ptr
         ctx = task_context(
-            lds_ptr, H, I, E_LOCAL, BM, ARB, PF, NO, ROWV, LIMIT, LDS_GEMM
+            lds_ptr,
+            H,
+            I,
+            E_LOCAL,
+            BM,
+            ARB,
+            PF,
+            NO,
+            ROWV,
+            LIMIT,
+            LDS_GEMM,
+            ACT=ACT,
+            SITU=SITU,
         )
         lds = ctx.lds
         tx0 = fx.Int32(fx.thread_idx.x)
@@ -226,10 +252,18 @@ def ep_mega_small_kernel(
 
         # -------------------------------------------------------------- producers
         def load_row(x_rs, t, lane):
-            """bf16 x row t: per lane CH x 2 x 16 B (elements c*1024 + lane*16 .. + 16)."""
+            """bf16 x row t: per lane CH x 2 x 16 B (elements c*1024 + lane*16 .. + 16;
+            lanes 32-63 of a 512 B last chunk read 0)."""
             return [
                 [
-                    Vec(_ld(x_rs, t * (H // 2) + (c * 512 + h * 4) + lane * 8, 4))
+                    Vec(
+                        _ld(
+                            x_rs,
+                            t * (H // 2) + (c * 512 + h * 4) + lane * 8,
+                            4,
+                            mask=(lane < 32) if c == TAIL else None,
+                        )
+                    )
                     for h in range(2)
                 ]
                 for c in range(CH)
@@ -311,7 +345,11 @@ def ep_mega_small_kernel(
                         rx_rs = _rsrc(db + fx.Int64(O_RX) + rk * H, H)
                         for c in range_constexpr(CH):
                             buffer_store(
-                                qs[c], rx_rs, c * 256 + lane * 4, cache_modifier=P2P
+                                qs[c],
+                                rx_rs,
+                                c * 256 + lane * 4,
+                                mask=(lane < 32) if c == TAIL else None,
+                                cache_modifier=P2P,
                             )
                         buffer_store(
                             sv,
@@ -369,12 +407,16 @@ def ep_mega_small_kernel(
             gpu.barrier()
 
         def locate(tile):
-            """m-tile -> (local expert, valid rows, its first fixed-slot row)."""
+            """m-tile -> (local expert, valid rows, its first fixed-slot row): the
+            last expert whose first m-tile is at or before ``tile``, by a binary
+            search of the first m-tiles (as the plan kernel's). (Kimi-K3.1-Pro, 112
+            experts a rank, 8 to 256 rows per rank on MI325X: small_M 2% faster than
+            a count over every expert; DeepSeek-V4-Flash's 32: the same.)"""
             e = fx.Int32(0)
-            for k in range_constexpr(1, E_LOCAL):
-                e = e + (lds[fx.Int32(L_TB + k)] <= tile).select(
-                    fx.Int32(1), fx.Int32(0)
-                )
+            for b in range_constexpr((E_LOCAL - 1).bit_length() - 1, -1, -1):
+                step = e + (1 << b)
+                at = fx.min(step, fx.Int32(E_LOCAL - 1))
+                e = ((step < E_LOCAL) & (lds[L_TB + at] <= tile)).select(step, e)
             e = _u(e)
             j = tile - _u(lds[L_TB + e])
             rows = fx.min(_u(lds[L_CNT + e]) - j * BM, fx.Int32(BM))
@@ -741,6 +783,8 @@ class SmallMRuntime:
             "NPES": npes,
             "LIMIT": float(layer.swiglu_limit),
             "A1_TOKEN": layer.a1_token,
+            "ACT": layer.act,
+            "SITU": layer.situ,
         }
         mi308x = layer.cus == 80
         self.kernel = host.launcher(

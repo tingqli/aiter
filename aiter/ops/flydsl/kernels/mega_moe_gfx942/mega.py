@@ -109,7 +109,10 @@ def mega_kernel(
     topk_pow2 = 1 << topk_shift == topk
     e_shift = e_local.bit_length() - 1
     e_pow2 = 1 << e_shift == e_local
-    assert 0 < topk <= 8 and H % 1024 == 0 and H // 128 * 4 <= 16 * 64
+    assert 0 < topk <= 16 and H % 512 == 0 and H // 128 * 4 <= 16 * 64
+    # an fp8 x row in 1 KiB parts, 16 B per lane; a 512 B last part on lanes 0-31
+    x_parts = -(-H // 1024)
+    tail_part = x_parts - 1 if H % 1024 else -1
     # a row's x scales: 16 B per lane, or per token one dword from lane 0
     scale_bytes = 4 if a1_token else H // 128 * 4
     scale_lanes = -(-scale_bytes // 16)
@@ -293,6 +296,13 @@ def mega_kernel(
                     return expert >> e_shift
                 return fx.Int32(fx.Uint32(expert) // e_local)
 
+            def in_part(ok, part):
+                """``ok`` on the lanes holding bytes of x part ``part`` (a 512 B last
+                part: lanes 0-31)."""
+                if const_expr(part == tail_part):
+                    return ok & (lane < 32)
+                return ok
+
             # Producer workgroup ``index`` sends chunks index, index + producers, ... of
             # the send list (sorted by when the destinations need the routes), its waves
             # taking the next from LDS word 2. (One global counter measured the same;
@@ -339,9 +349,11 @@ def mega_kernel(
                         raw_load(
                             T.i32x4,
                             x_rsrc,
-                            ok.select(lane * 16 + part * 1024 + token * H, oob),
+                            in_part(ok, part).select(
+                                lane * 16 + part * 1024 + token * H, oob
+                            ),
                         )
-                        for part in range_constexpr(H // 1024)
+                        for part in range_constexpr(x_parts)
                     ]
                     scales = raw_load(
                         T.i32 if a1_token else T.i32x4,
@@ -371,14 +383,12 @@ def mega_kernel(
                         )
                     else:
                         a_dst = peer_rsrc(0, dest, rows_cap * H)
-                    for part in range_constexpr(H // 1024):
+                    for part in range_constexpr(x_parts):
                         a_off = lane * 16 + part * 1024
-                        raw_store(
-                            data[part],
-                            a_dst,
-                            a_off if wide else ok.select(a_off + row * H, oob),
-                            aux=P2P_AUX,
-                        )
+                        if const_expr(not wide):
+                            # (a wide descriptor ends at the row)
+                            a_off = in_part(ok, part).select(a_off + row * H, oob)
+                        raw_store(data[part], a_dst, a_off, aux=P2P_AUX)
                     raw_store(
                         scales,
                         peer_rsrc(1, dest, rows_cap * scale_bytes),
