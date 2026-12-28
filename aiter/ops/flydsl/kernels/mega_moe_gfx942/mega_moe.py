@@ -140,7 +140,10 @@ class MegaMoEGfx942:
     faster at 3072 to 16384 tokens per rank, 24-27% with only one or two ranks
     prefilling 4096 or 8192, but 1-2% slower at 1024 and 2048 and 6-7% at 128 to 512:
     the last sums cross after the last GEMM. It needs a KFD that makes a queue on a
-    given engine (one per peer and instance); not run on MI308X."""
+    given engine (one per peer and instance); not run on MI308X. On Kimi-K3.1-Pro (MI325X,
+    EP8, calls back to back), whose GEMMs already hide the default path's traffic, it is
+    2-6% slower on main and 2-11% on the hybrid path with every rank's rows alike, and
+    20-23% faster with one rank prefilling."""
 
     # MegaMoEV2's bound weights (callers that assign them get an error, not a no-op)
     _s1_w1 = _bound("_s1_w1", "w1")
