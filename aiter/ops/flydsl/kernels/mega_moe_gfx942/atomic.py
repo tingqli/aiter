@@ -11,7 +11,12 @@ from flydsl._mlir.dialects import llvm
 from flydsl.expr import const_expr
 from flydsl.expr.typing import T
 
-from ..communication_ops_utils import _device_trap, hw_xcc_id, load_i32_global_agent
+from ..communication_ops_utils import (
+    _device_trap,
+    _to_ptr_global,
+    hw_xcc_id,
+    load_i32_global_agent,
+)
 from ..communication_ops_utils import atomic_add_global_at as _atomic_add_at
 from ..communication_ops_utils import load_i32_global_system as _sys_load_at
 from ..communication_ops_utils import (  # noqa: F401  (re-exported to the kernels)
@@ -32,6 +37,28 @@ SPIN_TIMEOUT_ITERS = 0
 def _latomic_add(lds, idx, val):
     """old = lds[idx] += val (i32 LDS pointer), workgroup scope."""
     return fx.atomic_add(lds + idx, fx.Int32(val), syncscope="workgroup")
+
+
+def _atomic_xchg_at(addr, value, scope):
+    """old = the i32 at global address ``addr``, which becomes ``value`` (monotonic at
+    ``scope``)."""
+    return fx.atomic_xchg(
+        _to_ptr_global(fx.Int64(addr), fx.Int32, 4), fx.Int32(value), syncscope=scope
+    )
+
+
+def _pk_add_bf16_at(addr, value):
+    """Add the BF16 pair of the i32 ``value`` into the BF16 pair at global address
+    ``addr`` (u64), agent scope, no return."""
+    # Raw asm, as large_m/down.py's combine: fx.atomic_add on a <2 x bf16> pointer fails
+    # an alignment assertion in FlyDSL 0.5.3, and the pair here is an i32 (exchanged).
+    llvm.inline_asm(
+        None,
+        [fx.Uint64(addr).ir_value(), fx.Int32(value).ir_value()],
+        "global_atomic_pk_add_bf16 $0, $1, off",
+        "v,v",
+        has_side_effects=True,
+    )
 
 
 def _inv_l1():

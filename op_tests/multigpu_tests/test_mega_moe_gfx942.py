@@ -292,6 +292,11 @@ def _run_paths(mega, tokens, paths, inputs, stale, graph, ret):
                 return mega.forward_small_m(x, wts, ids, max_tokens=max(tokens))
             if path == "main":
                 return mega.forward(x, wts, ids, route="main")
+            if path == "main dedup":
+                return mega.forward(x, wts, ids, route="main", combine_dedup=True)
+            if path == "counts":
+                # sglang's call with the ranks' counts: they pick path and combine
+                return mega.forward(x, wts, ids, counts=tokens)
             if path == "hybrid pq":
                 return mega.forward_prequant(*_prequant(x, mega.x_quant), wts, ids)
             # "hybrid": sglang's call, without counts or route
@@ -337,7 +342,9 @@ def test_mega_moe_gfx942(x_quant, tokens, graph):
     """``x_quant``: the layer's x quant; ``tokens``: rows per rank (the same tuple on
     every rank); ``graph``: replay a captured CUDA graph instead of eager calls. A
     decode batch (at most small_M's rows on every rank) runs small_M, any other main,
-    the hybrid path and the hybrid path on x quantized beforehand ("hybrid pq")."""
+    the hybrid path and the hybrid path on x quantized beforehand ("hybrid pq"); with
+    --combine-dedup also the main path's combine dedup ("main dedup") and the call with
+    the ranks' counts ("counts")."""
     rank, mega = _STATE["rank"], _STATE["layers"][x_quant]
     seed = _STATE["case"] = _STATE.get("case", 0) + 2
     inputs = _make_inputs(tokens, rank, seed)
@@ -346,6 +353,8 @@ def test_mega_moe_gfx942(x_quant, tokens, graph):
         paths = ["small"]
     else:
         paths = ["main", "hybrid", "hybrid pq"]
+        if _STATE.get("combine_dedup"):
+            paths += ["main dedup", "counts"]
     ret = {"gfx": get_gfx_runtime()}
     return _run_paths(mega, tokens, paths, inputs, stale, graph, ret)
 
@@ -356,14 +365,15 @@ def test_mega_moe_gfx942_capacity(mtpr, routing):
     "uniform" or "all_to_one" (every route of every rank to rank 0). At 16384 on 8 ranks
     the receive rows take 3 to 4 GiB (the wide kernels); all_to_one fills past 2 GiB.
     Past ExtendRuntime.big_tokens rows the main path (on MI300X the hybrid path too) runs
-    its cached-W variant."""
+    its cached-W variant. With --combine-dedup the main path's combine dedup too."""
     rank, mega = _STATE["rank"], _STATE["capacity"]
     tokens = (mtpr,) * WORLD
     seed = _STATE["case"] = _STATE.get("case", 0) + 2
     inputs = _make_inputs(tokens, rank, seed, routing, padding=False)
     stale = _make_inputs(tokens, rank, seed + 1, padding=False)
     ret = {"gfx": get_gfx_runtime()}
-    return _run_paths(mega, tokens, ["main", "hybrid"], inputs, stale, False, ret)
+    paths = ["main", "hybrid"] + (["main dedup"] if _STATE.get("combine_dedup") else [])
+    return _run_paths(mega, tokens, paths, inputs, stale, False, ret)
 
 
 # Rows one expert of the first and of the last rank receive in test_hybrid_tails: around
@@ -435,6 +445,7 @@ def _layer(rank, weights, mtpr, small_mtpr=SMALL_MTPR, policy=None, x_quant=None
         small_m_mtprs=(small_mtpr,),
         route_policy=policy,
         x_quant=x_quant or _STATE.get("x_quant", "per_1x128"),
+        combine_dedup=_STATE.get("combine_dedup", False),
     )
     mega.bind_weights(w1, w1_scale, w2, w2_scale)
     _STATE["beat"] = time.monotonic()
@@ -487,7 +498,21 @@ def test_refusals(shuffled):
             ValueError,
             lambda: MegaMoEGfx942.prepare_weights(w1, low_scale, w2, w2_scale),
         ),
+        # (before anything launches: the path and the combine are picked first)
+        "combine_dedup on the hybrid path": (
+            ValueError,
+            lambda: mega.forward(
+                x[:1], wts[:1], ids[:1], route="hybrid", combine_dedup=True
+            ),
+        ),
     }
+    if not _STATE.get("combine_dedup"):
+        cases["combine_dedup on an instance built without it"] = (
+            ValueError,
+            lambda: mega.forward(
+                x[:1], wts[:1], ids[:1], route="main", combine_dedup=True
+            ),
+        )
     for name, (error, call) in cases.items():
         try:
             call()
@@ -547,6 +572,7 @@ def _worker(rank, port, args):
         shuffled, ref_weights = _make_weights(rank)
         weights = MegaMoEGfx942.prepare_weights(*shuffled)
         _STATE.update(rank=rank, weights=weights, ref_weights=ref_weights)
+        _STATE["combine_dedup"] = args.combine_dedup
         # an instance per x quant, each with every path
         _STATE["layers"] = {
             q: _layer(rank, weights, MTPR, x_quant=q) for q in args.x_quant
@@ -656,6 +682,12 @@ def main():
         default=["per_1x128", "per_token"],
         help="the layers' x (GEMM1 activation) FP8 quant, an instance each: per 1x128 "
         "or per token (at full capacity the first)",
+    )
+    parser.add_argument(
+        "--combine-dedup",
+        action="store_true",
+        help="build the layers with combine_dedup and also run the main path's combine "
+        "dedup ('main dedup') and the call with the ranks' counts ('counts')",
     )
     args = parser.parse_args()
     # one spawn of WORLD ranks per configuration

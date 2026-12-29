@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import flydsl.expr as fx
 from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
+from flydsl.expr import math as fmath
 from flydsl.expr.typing import T
 
 from .atomic import (
@@ -28,12 +29,21 @@ from .comm import (
     SCHED_QEND,
     SCHED_TASKS,
     TASK_EXPERT_SHIFT,
+    _valid_expert,
     layout,
     row_bits,
 )
 from .hw import _opaque_tx, _readlane, kernel_launcher, reload_kernargs
 from .hw import _u as _uniform
-from .mem import _load_i32, _rsrc_of, _store, buffer_rsrc_at, raw_load, raw_store
+from .mem import (
+    _load_i32,
+    _raw,
+    _rsrc_of,
+    _store,
+    buffer_rsrc_at,
+    raw_load,
+    raw_store,
+)
 
 # Routes per producer wave between two signals.
 CHUNK = 8
@@ -41,6 +51,13 @@ CHUNK = 8
 P2P_AUX = 19
 # Past every descriptor used here; stays out of range after adding a tile-local offset.
 OOB_OFFSET = 0x7FFF0000
+# The combine dedup (``combine_dedup``): a receive row's down id holds, in bits
+# [COUNT_SHIFT, COUNT_SHIFT + 4), how many of its token's routes the receiving rank
+# has, less one. When it has several of another rank's token, its GEMM2 adds their
+# rows into its pool row of the token (pAcc), counted per 64 columns (pAccCnt), and the
+# last one adds the pool into the source's out once. Its arguments after the engine's.
+COUNT_SHIFT = 20
+DEDUP_POINTERS = ["pTopkIds", "pAcc", "pAccCnt"]
 # The kernel's arguments every engine has (each lists them in its kernarg order).
 POINTERS = (
     ["pRecvA", "pW1", "pA2", "pA2Scale", "pRecvScale", "pW1Scale", "pW2", "pW2Scale"]
@@ -88,6 +105,7 @@ def mega_kernel(
     tasks=False,
     attrs=None,
     a1_token=False,
+    combine_dedup=False,
 ):
     """The mega kernel's launcher (512 threads per workgroup, about one per CU).
     ``shared``: the LDS struct, whose i32 array ``ab`` words 0 .. 4 the ticket scan and
@@ -99,6 +117,7 @@ def mega_kernel(
     ``tasks`` (hybrid): a queue runs the tasks of sched's task list (``comm``) and
     ``block`` is a task (its first block * 2 + large), ``expert`` its first block's.
     ``a1_token``: x has one scale per token (else one per 128 columns).
+    ``combine_dedup``: the producers write each route's count field (COUNT_SHIFT).
     """
     # A closure value: FlyDSL's cache key holds closure scalars but not the module
     # globals that nested functions read.
@@ -110,6 +129,8 @@ def mega_kernel(
     e_shift = e_local.bit_length() - 1
     e_pow2 = 1 << e_shift == e_local
     assert 0 < topk <= 16 and H % 512 == 0 and H // 128 * 4 <= 16 * 64
+    # the count field above the source rank's bits and below the slot's (bit 24)
+    assert not combine_dedup or token_shift + (npes - 1).bit_length() <= COUNT_SHIFT
     # an fp8 x row in 1 KiB parts, 16 B per lane; a 512 B last part on lanes 0-31
     x_parts = -(-H // 1024)
     tail_part = x_parts - 1 if H % 1024 else -1
@@ -257,6 +278,8 @@ def mega_kernel(
             w_rsrc = _rsrc_of(a["pTopkW"], num_routes * 4)
             route_rsrc = _rsrc_of(a["pSendRoute"], num_routes * 4)
             info_rsrc = _rsrc_of(a["pSendInfo"], num_routes * 4)
+            if const_expr(combine_dedup):
+                ids_rsrc = _rsrc_of(a["pTopkIds"], num_routes * 4)
             oob = fx.Int32(OOB_OFFSET)
             scale_lane = lane < scale_lanes
             # Lane r < npes holds the (lo, hi) halves of rank r's buffer bases.
@@ -361,6 +384,13 @@ def mega_kernel(
                         (ok & scale_lane).select(lane * 16 + token * scale_bytes, oob),
                     )
                     weight = _load_i32(w_rsrc, ok.select(route * 4, oob))
+                    # combine_dedup: lane k < topk holds the token's k-th expert
+                    expert_k = None
+                    if const_expr(combine_dedup):
+                        expert_k = _load_i32(
+                            ids_rsrc,
+                            (ok & (lane < topk)).select((token * topk + lane) * 4, oob),
+                        )
                     pending.append(
                         (
                             route,
@@ -371,9 +401,20 @@ def mega_kernel(
                             data,
                             scales,
                             weight,
+                            expert_k,
                         )
                     )
-                for route, info, ok, token, slot, data, scales, weight in pending:
+                for (
+                    route,
+                    info,
+                    ok,
+                    token,
+                    slot,
+                    data,
+                    scales,
+                    weight,
+                    expert_k,
+                ) in pending:
                     row = info & ((1 << info_row_bits) - 1)
                     dest = ok.select(expert_rank(info >> info_row_bits), fx.Int32(0))
                     if const_expr(wide):
@@ -397,6 +438,19 @@ def mega_kernel(
                     )
                     row_off = (ok & (lane == 0)).select(row * 4, oob)
                     down_id = (a["me"] << token_shift | token) | (slot << 24)
+                    if const_expr(combine_dedup):
+                        # the token's routes to this rank (the plan sends exactly the
+                        # ones to a valid expert)
+                        same = (
+                            ok
+                            & (lane < topk)
+                            & _valid_expert(expert_k, npes * e_local)
+                            & (expert_rank(expert_k) == dest)
+                        )
+                        routes_here = fx.Int32(
+                            fmath.ctpop(fx.Int64(rocdl.ballot(T.i64, _raw(same))))
+                        )
+                        down_id = down_id | (((routes_here - 1) & 15) << COUNT_SHIFT)
                     raw_store(
                         down_id.ir_value(),
                         peer_rsrc(2, dest, rows_cap * 4),

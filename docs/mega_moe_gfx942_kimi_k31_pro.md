@@ -345,3 +345,97 @@ tails、1024 满容量）各 30 项检查全部通过。
 ### 代码风格
 
 black 26.10.1 与 ruff 0.16.0（CI 的 pin）检查所有改动与新增的 Python 文件，全部通过。
+
+## 13. Combine 去重（main 路径）
+
+分支：`tq/megamoe-kimi31pro-dedup`（基于 `tq/megamoe-kimi31pro`）。
+
+### 动机
+
+默认 combine 把每条路由的 GEMM2 输出行（H=3584 BF16，7 KiB）各自用 BF16 原子加写回 token 所在卡
+的 out。top-16、每卡 112 个专家时，一个 token 平均有 7.07 张卡收到路由，每张卡 2.26 条；落在其他卡
+的 14 条路由，去重后只需回传 6.19 行（每卡一行和），跨卡 combine 流量降到 44%。
+
+### 协议
+
+1. **Producer**（mega.py）：发送一条路由时，wave 对 lane k < topk ballot「第 k 个专家有效且在目标卡」，
+   popcount 得到该 token 在目标卡的路由数 c，把 c − 1 写进 down id 的 bit [20, 24)（`COUNT_SHIFT`）。
+   编译期要求 token_shift + log2(npes) ≤ 20（Kimi mtpr 8192：13 + 3）。
+2. **GEMM2 epilogue**（main.py `scatter` / `pool_flush`）：
+   - token 属于本卡，或 c = 1：照旧直接原子加进 out，放在最后、不等待。
+   - 其余行先用 `global_atomic_pk_add_bf16` 加进本卡显存的 pool[源卡][token][H]，然后一次
+     `s_waitcnt vmcnt(0)`。
+   - 每 64 列一个计数器（pAccCnt），agent scope 的 atomic add 返回旧值；旧值 = c − 1 的就是该 token 在
+     本卡的最后一条路由。它用 xchg 取走 pool（置 0），以一次 pk_add 加进源卡的 out，再把计数器 xchg
+     回 0。每 2 个 scatter pass（`FLUSH_PASSES`）的取走合并成一次往返。
+   - pool 与计数器在调用之间恒为 0（最后一条路由清零），不需要每次 memset。
+3. **混用**：各卡可以一张跑去重、一张跑默认。默认 kernel 不写计数字段，读出来是 c = 1，直接加；默认
+   GEMM2 不读 bit 20–23。
+4. **一致性前提**：pool 在本卡 VRAM，映射为 MTYPE_RW，L2 由 probe 保持跨 XCD 一致；原子都在 L2 执行。
+   与 kernel 里已有的跨 XCD 等待用同一前提。
+
+### 接口
+
+- `MegaMoEGfx942(..., combine_dedup=True)` 额外构建 main 路径的两个去重 kernel（普通与 cached-W，
+  名字带 `_cd`），并分配 pool：world_size × 2^token_shift × H 个 BF16，外加 1/32 大小的计数器。
+  Kimi mtpr 8192 时为 448 MiB + 14 MiB，mtpr 1000 时为 56 MiB + 1.75 MiB。默认 `False`，默认 kernel
+  的 final ISA 不变。
+- `forward` / `forward_prequant(..., combine_dedup=None)`：
+  - `None`：仅当走 main 路径、传了 `counts`，且最忙的卡的行数 ≥ `RoutePolicy.dedup_pct`（默认 75）%
+    时启用。
+  - `True`：强制启用；在 hybrid 路径上，或实例构建时未开启，抛 `ValueError`。
+  - `False`：不用。
+- hybrid（large_M）与 small_M 的 combine 不变。
+
+### Compile-only
+
+- 默认 kernel：Kimi main / hybrid 6 个、DeepSeek-V4-Flash 4 个，改动前后 final ISA 逐字节相同。
+- 去重 kernel（VGPR / VGPR spill / SGPR spill / scratch / 指令数）：
+
+  | kernel | 默认 | 去重 |
+  |---|---|---|
+  | main | 253 / 0 / 22 / 0 / 41594 | 254 / 0 / 157 / 0 / 46163 |
+  | main，cached-W | 253 / 0 / 22 / 0 / 41594 | 254 / 0 / 157 / 0 / 46163 |
+  | main，wide（mtpr 8192） | 254 / 0 / 74 / 0 / 41702 | 254 / 0 / 309 / 0 / 46703 |
+
+### 正确性
+
+- `test_mega_moe_gfx942.py --model Kimi-K3.1-Pro --combine-dedup`：93 项检查全部通过。测试新增两条
+  路径：「main dedup」（强制去重）与「counts」（传 counts，路径与 combine 都自动选），覆盖 eager 与
+  CUDA graph、per-1x128 与 per-token，以及满容量 8192 all_to_one。最大误差 0.240–0.286，与默认
+  combine 相同。拒绝用例（hybrid 路径上强制去重）通过。
+- 不带 `--combine-dedup`：66 项检查全部通过，包括「未构建时强制去重」的拒绝用例。
+- 另与 FP32 参考对比，同一实例逐次切换默认与去重，24 项全部通过：
+  - 8 组各卡行数：均匀 1–4096、单卡 prefill、只有一卡有行、不规则含空卡；每组含 padding 行、无效 id
+    与 NaN 行。
+  - 再交替连续调用两遍。
+  - 最大 err/rms 去重 0.18–0.28，与默认相同；无路由的行为 0，NaN 行保持非有限。
+
+### 性能（EP8，uniform 路由，同一实例逐次切换，3 轮中位数，µs / 层）
+
+| 各卡行数 | 默认 | 去重 | 差 | counts（自动） |
+|---|---|---|---|---|
+| 128 × 8 | 581 | 599 | +3.1% | 582 |
+| 512 × 8 | 976 | 1003 | +2.8% | 1015 |
+| 1024 × 8 | 1876 | 1925 | +2.6% | 1911 |
+| 2048 × 8 | 3270 | 3340 | +2.1% | 2711 |
+| 4096 × 8 | 5988 | 6122 | +2.2% | 4705 |
+| 8192 × 8 | 11566 | 11836 | +2.3% | 9120 |
+| 4096，其余 7 卡各 2 | 1954 | 1541 | −21.1% | 1544 |
+| 8192，其余 7 卡各 2 | 3373 | 2710 | −19.7% | 2716 |
+| 4 卡 8192，4 卡 2 | 6374 | 6359 | −0.2% | 5748 |
+
+满容量 8192 all_to_one（测试中，eager）：默认 83.9 ms，去重 87.8 ms（+4.7%）。
+
+- 默认与去重两列强制走 main；counts 列连路径一起自动选（2048 行起走 hybrid）。
+- 各卡行数相同时，每张卡算 8 倍的行，而每条链路的 combine 流量不变，combine 藏在 GEMM 后面。去重
+  只多出 epilogue 的往返（等 pool 加完、计数、取走），慢 2–3%。
+- 一张卡 prefill、其余卡几乎空闲时，7 张卡的 combine 都挤向这张卡的入向链路。去重把这部分流量降到
+  约 44%，快约 20%。
+- 所以默认按 counts 自动选：counts 列在一卡 prefill 时与去重相同，其余用例都没有启用去重。
+
+### 未做
+
+- hybrid（large_M）路径的 combine 去重。
+- dispatch 去重：每个 (token, 目标卡) 只发一次 x。
+- `dedup_pct` 只用合成的 uniform 路由定过，需在 sglang 接入后用真实专家分布再调。

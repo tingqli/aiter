@@ -129,9 +129,17 @@ class MegaMoEGfx942:
     ``forward_prequant`` then takes scales [T, 1]). ``check_route`` (debugging) has
     every call compare the ranks' paths first. ``act``: GEMM1's activation, "silu"
     (clamped by ``swiglu_limit``) or "situv2" (``situ_beta``, ``situ_linear_beta``;
-    no clamp). The waits across XCDs invalidate only
-    the L1: they need local VRAM mapped MTYPE_RW (amdgpu.mtype_local=0, the default),
-    whose L2 lines probes keep coherent."""
+    no clamp). ``combine_dedup``: also build the main path's combine dedup, which
+    sends a token one sum per rank rather than a row per route (a rank adds the rows of
+    a token it has several of into a pool, the last one adds the pool into the token's
+    out: ``mega.COUNT_SHIFT``); a call runs it with ``forward(combine_dedup=True)``, or
+    with None (the default) when its ``counts`` have one rank pass at least
+    ``route_policy.dedup_pct`` percent of the rows (one rank prefilling), on the main
+    path (the hybrid path and small_M combine as before). Its pools take world_size x
+    max_tok_per_rank (rounded up to a power of 2) bf16 rows of model_dim in device
+    memory. The waits across XCDs invalidate only the L1: they need local VRAM mapped
+    MTYPE_RW (amdgpu.mtype_local=0, the default), whose L2 lines probes keep coherent.
+    """
 
     # MegaMoEV2's bound weights (callers that assign them get an error, not a no-op)
     _s1_w1 = _bound("_s1_w1", "w1")
@@ -163,6 +171,7 @@ class MegaMoEGfx942:
         route_policy=None,
         check_route=False,
         x_quant="per_1x128",
+        combine_dedup=False,
     ):
         if not eligible(
             world_size=world_size,
@@ -210,6 +219,7 @@ class MegaMoEGfx942:
                 stacklevel=2,
             )
         large_on = large_m_enabled is None or bool(large_m_enabled)
+        combine_dedup = bool(combine_dedup)
 
         self._cus = device_cus()
         self._xcds = _XCDS[self._cus]
@@ -231,6 +241,7 @@ class MegaMoEGfx942:
         self.route_policy = policy
         self.dev = torch.device("cuda", torch.cuda.current_device())
         self._check_routes = bool(check_route)
+        self._dedup = combine_dedup
         from .host import ExtendRuntime, Layer, RowBuffers
 
         # As MegaMoEV2: a limit of 0 means no clamp.
@@ -248,6 +259,7 @@ class MegaMoEGfx942:
             x_quant == "per_token",
             act,
             situ,
+            combine_dedup,
         )
         self._no_route = torch.full((), -1, dtype=torch.int32, device=self.dev)
         self._weights = {}
@@ -258,7 +270,12 @@ class MegaMoEGfx942:
         rows = self._check_capacities(layer, small_mtpr)
         tokens = 1 << layer.token_shift
         shared = RowBuffers(
-            rows, tokens, self.model_dim, self.inter_dim, layer.x_groups
+            rows,
+            tokens,
+            self.model_dim,
+            self.inter_dim,
+            layer.x_groups,
+            pool_ranks=self.world_size if combine_dedup else 0,
         )
         self._main = ExtendRuntime(layer, "main", shared)
         self._hybrid = None
@@ -485,17 +502,20 @@ class MegaMoEGfx942:
         stream=None,
         slice_output=True,
         mask_invalid_slots=None,
+        combine_dedup=None,
     ):
         """x bf16 [T, H], wts f32 [T, topk], topk_ids int32 (or int64) [T, topk] -> bf16
         [T, H], a view of a buffer the next call overwrites, on ``route`` or the path
         ``route(counts, max_tokens=)`` picks. Invalid ids are always skipped and the
-        output always sliced (``mask_invalid_slots`` / ``slice_output``: no effect)."""
+        output always sliced (``mask_invalid_slots`` / ``slice_output``: no effect).
+        ``combine_dedup``: the main path's combine dedup (None: as the counts ask)."""
         T = int(x_bf16.shape[0])
         if T > self.mtpr:
             raise ValueError(f"{T} rows: at most max_tok_per_rank={self.mtpr}")
         if x_bf16.dtype != torch.bfloat16:
             raise TypeError(f"x is {x_bf16.dtype}, forward takes bfloat16")
         route, busiest = self._pick(T, counts, max_tokens, route, prequant=False)
+        dedup = self._dedup_on(route, counts, combine_dedup)
         if route == SMALL_M:
             need = self._small_mtpr if busiest is None else busiest
             return self.forward_small_m(
@@ -505,7 +525,7 @@ class MegaMoEGfx942:
             ids, w = self._routes(x_bf16, topk_ids, wts)
             main_only = self._main_only(route, counts, max_tokens)
             return self._extend(route).forward(
-                x_bf16, ids, w, self._W, main_only=main_only
+                x_bf16, ids, w, self._W, main_only=main_only, combine_dedup=dedup
             )
 
     __call__ = forward
@@ -513,6 +533,26 @@ class MegaMoEGfx942:
     def _extend(self, route):
         """The ExtendRuntime of a path other than small_M."""
         return self._hybrid if route == HYBRID else self._main
+
+    def _dedup_on(self, route, counts, combine_dedup):
+        """Whether a call on ``route`` runs the combine dedup: ``combine_dedup`` True or
+        False, or None: on the main path of an instance built with it, where ``counts``
+        ask for it (``route_policy.combine_dedup``). Ranks may differ: a rank that runs
+        the default combine adds every row it receives (no count field) into out, and
+        sends rows a deduping rank adds there directly."""
+        if combine_dedup is None:
+            return (
+                self._dedup
+                and route == MAIN
+                and counts is not None
+                and self.route_policy.combine_dedup(self._counts(counts))
+            )
+        if combine_dedup and not (self._dedup and route == MAIN):
+            raise ValueError(
+                "combine_dedup=True runs on the main path of an instance built with "
+                f"combine_dedup (built: {self._dedup}, path: {route})"
+            )
+        return bool(combine_dedup)
 
     def _main_only(self, route, counts, max_tokens):
         """Whether a call on ``route`` with ``counts`` (or ``max_tokens`` on every rank)
@@ -536,6 +576,7 @@ class MegaMoEGfx942:
         stream=None,
         slice_output=True,
         mask_invalid_slots=None,
+        combine_dedup=None,
     ):
         """``forward`` on x already quantized (x_q float8_e4m3fnuz [T, H], ``scales``
         f32 [T, H / 128] per 1x128, or [T, 1] with ``x_quant="per_token"``), on the main
@@ -555,11 +596,18 @@ class MegaMoEGfx942:
                 f"{shape} on {self.dev}"
             )
         route, _ = self._pick(T, counts, max_tokens, route, prequant=True)
+        dedup = self._dedup_on(route, counts, combine_dedup)
         with _on(stream):
             ids, w = self._routes(x_q, topk_ids, wts)
             main_only = self._main_only(route, counts, max_tokens)
             return self._extend(route).forward(
-                x_q, ids, w, self._W, scales, main_only=main_only
+                x_q,
+                ids,
+                w,
+                self._W,
+                scales,
+                main_only=main_only,
+                combine_dedup=dedup,
             )
 
     def forward_small_m(

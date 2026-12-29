@@ -41,6 +41,21 @@ class RoutePolicy:
     hybrid: bool = True
     hybrid_main_pct: int = 0
     hybrid_main_max: int = 0
+    # The combine dedup (an instance built with combine_dedup): a main-path call where
+    # the busiest rank passes at least dedup_pct percent of the rows (0: never). Kimi-
+    # K3.1-Pro EP8 on MI325X (main path, uniform routing, calls back to back): 4096 /
+    # 8192 rows on one rank and 2 on the others 21% / 19% faster; equal rows on every
+    # rank 2-3% slower (its pools' round trips in GEMM2's epilogue, while the default
+    # combine's traffic already hides under the GEMMs); 8192 on four ranks, 2 on four:
+    # even.
+    dedup_pct: int = 75
+
+    def combine_dedup(self, counts):
+        """Whether a main-path call whose ranks pass ``counts`` rows runs the combine
+        dedup: the busiest rank passes at least ``dedup_pct`` percent of the rows."""
+        rows = [max(int(c), 1) for c in counts]
+        pct = self.dedup_pct
+        return 0 < pct and 100 * max(rows) >= pct * sum(rows)
 
     def hybrid_main_only(self, counts):
         """Whether a call whose ranks pass ``counts`` rows runs main tasks only
