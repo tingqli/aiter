@@ -502,14 +502,18 @@ def compile_ep_prep(E_LOCAL, NPES, *, block_m, tail_min=None):
     return kernel_launcher(ep_prep_kernel, threads=PREP_THREADS, grid=1)
 
 
-def compile_ep_plan(E_LOCAL, NPES, *, block_m, wide=False, tasks=False):
+def compile_ep_plan(
+    E_LOCAL, NPES, *, block_m, wide=False, tasks=False, route_table=False
+):
     """Routing plan, a workgroup of 256 threads per slice of this rank's routes:
     send_route / send_info [T*TOPK] sorted by send key (the block's position in its
     destination's queue), each slice's routes at their key's base plus a range taken
     from the key's cursor; info = row | global expert << row_bits(E_GLOBAL, wide), -1
     for no route or past s_cap. Then this rank's blocks: gu_ids, expert_ids, the
     expected rows (sched) and down_ids -1 for padding rows. An expert's rows interleave
-    the sources (_mega_row). ``tasks``: also the hybrid path's task list (sched)."""
+    the sources (_mega_row). ``tasks``: also the hybrid path's task list (sched).
+    ``route_table`` (the dispatch dedup): also, by route, its info and send position,
+    send_info[T*TOPK + 2 route] and [... + 1]."""
     o = layout(E_LOCAL, NPES)
     E_GLOBAL, PLAN_MIN, PLAN_BASE = o["E_GLOBAL"], o["PLAN_MIN"], o["PLAN_BASE"]
     PLAN_QSTART, PLAN_KEY_BASE = o["PLAN_QSTART"], o["PLAN_KEY_BASE"]
@@ -605,6 +609,9 @@ def compile_ep_plan(E_LOCAL, NPES, *, block_m, wide=False, tasks=False):
                 at = lds[L_KEY_NEXT + keys[j]] + ranks[j]
                 _store(pSendRoute, at, routes[j])
                 _store(pSendInfo, at, infos[j])
+                if const_expr(route_table):
+                    _store(pSendInfo, num_routes + 2 * routes[j], infos[j])
+                    _store(pSendInfo, num_routes + 2 * routes[j] + 1, at)
         # This rank's blocks, a workgroup each at a time (a thread per row).
         blocks = _min(lds[PLAN_BASE + E_GLOBAL + me], s_cap) // block_m
         for b in range(wg, blocks, num_slices):

@@ -346,96 +346,227 @@ tails、1024 满容量）各 30 项检查全部通过。
 
 black 26.10.1 与 ruff 0.16.0（CI 的 pin）检查所有改动与新增的 Python 文件，全部通过。
 
-## 13. Combine 去重（main 路径）
+## 13. 去重（dispatch 与 combine，main 与 hybrid 路径）
 
 分支：`tq/megamoe-kimi31pro-dedup`（基于 `tq/megamoe-kimi31pro`）。
 
 ### 动机
 
-默认 combine 把每条路由的 GEMM2 输出行（H=3584 BF16，7 KiB）各自用 BF16 原子加写回 token 所在卡
-的 out。top-16、每卡 112 个专家时，一个 token 平均有 7.07 张卡收到路由，每张卡 2.26 条；落在其他卡
-的 14 条路由，去重后只需回传 6.19 行（每卡一行和），跨卡 combine 流量降到 44%。
+默认 dispatch 按路由发送：一个 token 有几条路由落在某张卡，它的 x（FP8 行与 scale）就发几次。默认
+combine 也按路由：每条路由的 GEMM2 输出行（BF16）各自原子加回 token 所在卡的 out。
+
+uniform 路由下，每个 token 的跨卡路由数与去重后的跨卡份数（每张有路由的卡一份）：
+
+| 配置 | 有路由的卡 / token | 每张这样的卡的路由 | 跨卡路由 | 去重后跨卡份数 |
+|---|---|---|---|---|
+| Kimi-K3.1-Pro EP8（896 专家，top-16） | 7.07 | 2.26 | 14.00 | 6.19（44%） |
+| DeepSeek-V4-Flash EP8（256，top-6） | 4.44 | 1.35 | 5.25 | 3.89（74%） |
+| DeepSeek-V4.1-Flash EP4（384，top-6） | 3.30 | 1.82 | 4.50 | 2.47（55%） |
+
+去重后，dispatch 与 combine 的跨卡流量都降到最后一列的比例。
 
 ### 协议
 
-1. **Producer**（mega.py）：发送一条路由时，wave 对 lane k < topk ballot「第 k 个专家有效且在目标卡」，
-   popcount 得到该 token 在目标卡的路由数 c，把 c − 1 写进 down id 的 bit [20, 24)（`COUNT_SHIFT`）。
-   编译期要求 token_shift + log2(npes) ≤ 20（Kimi mtpr 8192：13 + 3）。
-2. **GEMM2 epilogue**（main.py `scatter` / `pool_flush`）：
+1. **Plan**（comm.py `compile_ep_plan(route_table=True)`）：在发送表之后，`pSendInfo` 按路由 r 再存两项：
+   `[num_routes + 2r]` 是路由 r 的 info（专家与接收行），`[num_routes + 2r + 1]` 是它在发送表中的位置。
+   `pSendInfo` 因此为 3 × routes 个 int。
+2. **Dispatch**（mega.py `send_once`）：发送一条路由时，lane k < topk 读该 token 第 k 条路由的
+   (info, 位置) 与权重。
+   - 「同卡」= 第 k 条路由有效，且其专家在目标卡。
+   - 同卡路由中发送位置最小的一条是 owner，只有它发送；其余同卡路由什么都不发。
+   - owner 把 x 与 scale 写到目标卡上该 token 的 x slot（`me << token_shift | token`）。x slot 是接收
+     缓冲的前 npes × 2^token_shift 行；host 断言接收行数不少于此。
+   - owner 替每条同卡路由，把 down id 与权重写到该路由的接收行。down id 为
+     `x_row | k << 24 | (c − 1) << 20`，c 是同卡路由数（`COUNT_SHIFT`）。
+   - `s_waitcnt vmcnt(0)` 之后，owner 按每条同卡路由给目标卡的 `arrived[该行所在 block]` 加 1，所以
+     每个 block 的计数与默认相同。
+   - 编译期要求 token_shift + log2(npes) ≤ 20，且 x slot 在一个 buffer descriptor 的范围内。
+3. **GEMM1**：
+   - main 的 gemm1 按 `down_id & (X_SLOTS − 1)` 读 A 行与 A scale。
+   - hybrid 的 large_M GateUp 以 down id 作 sorted id（token mask 为 X_SLOTS − 1）读 A。它的转置 A
+     scale 仍按 sorted 行排；转置时按 down id 从 x slot 读 scale。
+4. **Combine，main**（GEMM2 epilogue `scatter` / `pool_flush`）：
    - token 属于本卡，或 c = 1：照旧直接原子加进 out，放在最后、不等待。
    - 其余行先用 `global_atomic_pk_add_bf16` 加进本卡显存的 pool[源卡][token][H]，然后一次
      `s_waitcnt vmcnt(0)`。
-   - 每 64 列一个计数器（pAccCnt），agent scope 的 atomic add 返回旧值；旧值 = c − 1 的就是该 token 在
-     本卡的最后一条路由。它用 xchg 取走 pool（置 0），以一次 pk_add 加进源卡的 out，再把计数器 xchg
-     回 0。每 2 个 scatter pass（`FLUSH_PASSES`）的取走合并成一次往返。
+   - 每 64 列一个计数器（pAccCnt），agent scope 的 atomic add 返回旧值。旧值 = c − 1 的路由就是该
+     token 在本卡的最后一条：它用 xchg 取走 pool（置 0），以一次 pk_add 加进源卡的 out，再把计数器
+     xchg 回 0。每 2 个 scatter pass（`FLUSH_PASSES`）的取走合并成一次往返。
    - pool 与计数器在调用之间恒为 0（最后一条路由清零），不需要每次 memset。
-3. **混用**：各卡可以一张跑去重、一张跑默认。默认 kernel 不写计数字段，读出来是 c = 1，直接加；默认
-   GEMM2 不读 bit 20–23。
-4. **一致性前提**：pool 在本卡 VRAM，映射为 MTYPE_RW，L2 由 probe 保持跨 XCD 一致；原子都在 L2 执行。
-   与 kernel 里已有的跨 XCD 等待用同一前提。
+5. **Combine，hybrid 的 large_M Down**（large_m/down.py）：
+   - 每行的加法目标在排空累加器之前就算好：另一卡的 token 加进它的 pool，否则加进 out。目标地址
+     折进 `row_lo` / `row_hi`，加法循环不变，VGPR spill 与默认相同。
+   - 循环之后 `flush()` 重新读行 id 与各卡 out 基址（lane r 存卡 r 的），`vmcnt(0)`，再每行每 64 列
+     计数。
+   - 最后一条路由取走 pool，加进源卡的 out。取走比加提前一个 slice；加用 LLVM 可见的 bf16x2
+     `atomic_add`，这样取走的等待不必等前面跨卡的加。
+6. **一致性**：
+   - 同一次调用，所有卡必须都去重或都不去重：去重的卡把 x 发到 x slot，不去重的卡从接收行读 x。
+   - pool 在本卡 VRAM，映射为 MTYPE_RW，L2 由 probe 保持跨 XCD 一致；原子都在 L2 执行。这与 kernel
+     里已有的跨 XCD 等待是同一前提。
 
 ### 接口
 
-- `MegaMoEGfx942(..., combine_dedup=True)` 额外构建 main 路径的两个去重 kernel（普通与 cached-W，
-  名字带 `_cd`），并分配 pool：world_size × 2^token_shift × H 个 BF16，外加 1/32 大小的计数器。
-  Kimi mtpr 8192 时为 448 MiB + 14 MiB，mtpr 1000 时为 56 MiB + 1.75 MiB。默认 `False`，默认 kernel
-  的 final ISA 不变。
-- `forward` / `forward_prequant(..., combine_dedup=None)`：
-  - `None`：仅当走 main 路径、传了 `counts`，且最忙的卡的行数 ≥ `RoutePolicy.dedup_pct`（默认 75）%
-    时启用。
-  - `True`：强制启用；在 hybrid 路径上，或实例构建时未开启，抛 `ValueError`。
+- `MegaMoEGfx942(..., dedup=True)` 额外构建：
+  - plan 的 route-table 版本；
+  - main 与 hybrid 各自的去重 kernel，普通与 cached-W 各一个，名字带 `_dd`；
+  - pool：world_size × 2^token_shift × H 个 BF16，外加 1/32 大小的计数器。Kimi EP8 mtpr 8192 为
+    448 MiB + 14 MiB，DeepSeek-V4.1-Flash EP4 mtpr 8192 为 320 MiB + 10 MiB。
+  - x slot 复用接收缓冲，不另占内存。
+- 默认 `False`；默认 kernel 的 final ISA 不变。
+- `forward` / `forward_prequant(..., dedup=None)`：
+  - `None`：同时满足以下条件时启用：实例构建时开了去重；路径不是 small_M；传了 `counts`；
+    `RoutePolicy.dedup(counts)` 成立，即最忙卡的行数 ≥ `dedup_pct`（默认 25）%。EP4 时最忙卡至少占
+    25%，所以每次调用都启用；EP8 时只有不均衡的调用启用。
+  - `True`：强制启用；在 small_M 上，或实例构建时未开启，抛 `ValueError`。
   - `False`：不用。
-- hybrid（large_M）与 small_M 的 combine 不变。
+- 早先 main 路径的 `combine_dedup` 参数改名为 `dedup`，dispatch 与 combine 一起去重。
 
 ### Compile-only
 
-- 默认 kernel：Kimi main / hybrid 6 个、DeepSeek-V4-Flash 4 个，改动前后 final ISA 逐字节相同。
-- 去重 kernel（VGPR / VGPR spill / SGPR spill / scratch / 指令数）：
+- 默认 kernel 的 final ISA 与改动前逐字节相同：Kimi main / hybrid 6 个、DeepSeek-V4-Flash 4 个、
+  DeepSeek-V4.1-Flash EP4 6 个。修完下面两个 bug 后，Kimi 的 6 个又比了一次，仍相同。
+- 去重 kernel（VGPR / VGPR spill / SGPR spill / scratch / 指令数；cached-W 与普通版相同）：
 
   | kernel | 默认 | 去重 |
   |---|---|---|
-  | main | 253 / 0 / 22 / 0 / 41594 | 254 / 0 / 157 / 0 / 46163 |
-  | main，cached-W | 253 / 0 / 22 / 0 / 41594 | 254 / 0 / 157 / 0 / 46163 |
-  | main，wide（mtpr 8192） | 254 / 0 / 74 / 0 / 41702 | 254 / 0 / 309 / 0 / 46703 |
+  | Kimi main | 253 / 0 / 22 / 0 / 41594 | 255 / 0 / 194 / 0 / 47148 |
+  | Kimi main，wide（mtpr 8192） | 254 / 0 / 74 / 0 / 41702 | 255 / 0 / 261 / 0 / 47356 |
+  | Kimi hybrid | 256 / 2 / 325 / 12 / 50213 | 256 / 2 / 417 / 12 / 58518 |
+  | Kimi hybrid，wide | 256 / 1 / 504 / 8 / 51025 | 256 / 2 / 454 / 12 / 58979 |
+  | DeepSeek-V4.1-Flash EP4 main | 253 / 0 / 21 / 0 / 43869 | 255 / 0 / 194 / 0 / 49724 |
+  | DeepSeek-V4.1-Flash EP4 hybrid | 256 / 2 / 321 / 12 / 51776 | 256 / 4 / 477 / 20 / 60905 |
 
 ### 正确性
 
-- `test_mega_moe_gfx942.py --model Kimi-K3.1-Pro --combine-dedup`：93 项检查全部通过。测试新增两条
-  路径：「main dedup」（强制去重）与「counts」（传 counts，路径与 combine 都自动选），覆盖 eager 与
-  CUDA graph、per-1x128 与 per-token，以及满容量 8192 all_to_one。最大误差 0.240–0.286，与默认
-  combine 相同。拒绝用例（hybrid 路径上强制去重）通过。
-- 不带 `--combine-dedup`：66 项检查全部通过，包括「未构建时强制去重」的拒绝用例。
-- 另与 FP32 参考对比，同一实例逐次切换默认与去重，24 项全部通过：
+- `test_mega_moe_gfx942.py --dedup` 测三条新路径：「main dedup」「hybrid dedup」（强制去重）与
+  「counts」（传 counts，路径与去重都自动选）。
+  - Kimi EP8、DeepSeek-V4-Flash EP8、`--world 4 --model DeepSeek-V4.1-Flash` 各 120 项检查全部通过。
+  - 覆盖 eager 与 CUDA graph、per-1x128 与 per-token，以及满容量 all_to_one。
+  - 拒绝用例「small_M 上强制去重」通过。
+- 不带 `--dedup`：Kimi 66 项全部通过，含拒绝用例「实例未开启时强制去重」。
+- 另与 FP32 参考对比，同一实例上逐次切换默认与去重，main 与 hybrid 全部通过：
+  - Kimi EP8、DeepSeek-V4-Flash EP8、DeepSeek-V4.1-Flash EP4（mtpr 4096）；DeepSeek-V4.1-Flash EP4
+    mtpr 16384（wide，12288 / 16384 行与不规则行数）。
   - 8 组各卡行数：均匀 1–4096、单卡 prefill、只有一卡有行、不规则含空卡；每组含 padding 行、无效 id
-    与 NaN 行。
-  - 再交替连续调用两遍。
-  - 最大 err/rms 去重 0.18–0.28，与默认相同；无路由的行为 0，NaN 行保持非有限。
+    与 NaN 行。再交替连续调用两遍。
+  - 去重的最大 err/rms 比默认至多大 0.013（阈值 0.02）；无路由的行为 0，NaN 行保持非有限。
+- 调试中修的两个 bug：
+  - mega.py：route table 的 descriptor 变量被后面读 peer 表的循环同名覆盖，读到的全是 0。于是没有
+    一条路由被当作同卡，也就没有 arrival，第一次去重调用就挂住。
+  - large_m/down.py：`flush()` 里取源卡 out 基址的 `shuffle_idx`（ds_bpermute）放在了 `if last:`
+    分支内。非活跃的源 lane 读回 0，基址成了 0；hybrid 从 1024 行起（开始有 large_M 任务）在低地址
+    memory fault。改为分支前取。
 
-### 性能（EP8，uniform 路由，同一实例逐次切换，3 轮中位数，µs / 层）
+### 性能
 
-| 各卡行数 | 默认 | 去重 | 差 | counts（自动） |
+8× MI325X，uniform 路由，连续调用。每卡取逐次调用的中位数，再取最慢的卡；3 轮再取中位数，单位
+µs / 层。路径取 `RoutePolicy` 会选的：最忙卡 ≥ 75% 时走 main，其余走 hybrid。
+
+**EP4 DeepSeek-V4.1-Flash，与 SDMA 提交 7c8930dbf 对比**
+
+在同一台机器上，用 7c8930dbf 的 worktree（`sdma=True`）跑同一组用例。默认列取自本分支；「SDMA vs 默认」
+用那棵树自己的默认列，两者相差不到 2.6%（14 个用例中 11 个在 1.5% 以内）。最后一列是该提交信息中的
+MI300X 结果。
+
+| 各卡行数 | 路径 | 默认 | 去重 | SDMA | 去重 vs 默认 | SDMA vs 默认 | 去重 vs SDMA | MI300X SDMA vs 默认 |
+|---|---|---|---|---|---|---|---|---|
+| 128 | hybrid | 492 | 525 | 522 | +6.7% | +7.3% | +0.7% | +6.7% |
+| 256 | hybrid | 540 | 540 | 566 | −0.1% | +6.1% | −4.6% | +5.6% |
+| 512 | hybrid | 656 | 626 | 665 | −4.6% | +2.8% | −5.9% | +6.8% |
+| 1024 | hybrid | 1029 | 845 | 873 | −17.9% | −14.8% | −3.3% | +1.2% |
+| 2048 | hybrid | 1632 | 1525 | 1531 | −6.5% | −4.1% | −0.4% | +2.1% |
+| 3072 | hybrid | 2337 | 2123 | 2129 | −9.2% | −9.2% | −0.3% | −13.7% |
+| 4096 | hybrid | 2801 | 2415 | 2290 | −13.8% | −16.2% | +5.5% | −13.9% |
+| 6144 | hybrid | 4075 | 3541 | 3573 | −13.1% | −12.0% | −0.9% | −7.9% |
+| 8192 | hybrid | 5353 | 4604 | 4264 | −14.0% | −18.9% | +8.0% | −12.8% |
+| 12288（mtpr 16384） | hybrid | 7586 | 6772 | 6189 | −10.7% | −18.4% | +9.4% | −12.6% |
+| 16384（mtpr 16384） | hybrid | 10578 | 8926 | 8026 | −15.6% | −24.1% | +11.2% | −14.9% |
+| 4096，2，2，2 | main | 1935 | 1384 | 1397 | −28.5% | −27.7% | −0.9% | −26.5% |
+| 8192，2，2，2 | main | 3403 | 2425 | 2397 | −28.7% | −29.7% | +1.2% | −24.8% |
+| 8192，8192，2，2 | hybrid | 4495 | 3221 | 3121 | −28.3% | −30.5% | +3.2% | −24.2% |
+
+- 512 到 6144 行以及三个不均衡用例，去重与 SDMA 相差在 ±3.3% 内，或去重更快。只有 4096 行 SDMA
+  快 5.5%。
+- 8192 到 16384 行，SDMA 快 8–11%。
+- 128 行两者都慢约 7%；304 CU 上 256 行及以下由 small_M 处理。
+- 256 与 512 行，SDMA 慢 3–6%，去重持平或快 5%。
+- 去重不限于 EP4 与 per-1x128，也不需要 SDMA 队列。
+- 本机（MI325X）上 SDMA 在 1024 / 2048 行就已更快，MI300X 上则慢 1–2%。
+
+**EP8，与 SDMA EP8 移植（`tq/megamoe-kimi31pro-sdma` 4991b76a8）对比**
+
+SDMA 列来自之前在本机的测量；它与那次自己的默认列比较。
+
+DeepSeek-V4-Flash：
+
+| 各卡行数 | 路径 | 默认 | 去重 | SDMA | 去重 vs 默认 | SDMA vs 默认 | 去重 vs SDMA |
+|---|---|---|---|---|---|---|---|
+| 128 × 8 | hybrid | 192 | 198 | 229 | +2.9% | +21.2% | −13.4% |
+| 512 × 8 | hybrid | 358 | 373 | 403 | +4.1% | +15.0% | −7.5% |
+| 1024 × 8 | hybrid | 606 | 633 | 648 | +4.5% | +8.9% | −2.2% |
+| 2048 × 8 | hybrid | 994 | 1043 | 1080 | +5.0% | +11.2% | −3.5% |
+| 4096 × 8 | hybrid | 1574 | 1694 | 1713 | +7.6% | +8.3% | −1.1% |
+| 8192 × 8 | hybrid | 2777 | 2981 | 2841 | +7.3% | +2.7% | +4.9% |
+| 4096，其余 7 卡各 2 | main | 888 | 751 | 873 | −15.4% | −0.8% | −13.9% |
+| 8192，其余 7 卡各 2 | main | 1629 | 1398 | 1368 | −14.2% | −15.7% | +2.1% |
+| 4 卡 8192，4 卡 2 | hybrid | 2185 | 2144 | 1993 | −1.9% | −7.0% | +7.6% |
+
+Kimi-K3.1-Pro：
+
+| 各卡行数 | 路径 | 默认 | 去重 | SDMA | 去重 vs 默认 | SDMA vs 默认 | 去重 vs SDMA |
+|---|---|---|---|---|---|---|---|
+| 128 × 8 | hybrid | 622 | 622 | 681 | −0.1% | +14.7% | −8.7% |
+| 512 × 8 | hybrid | 987 | 1024 | 1049 | +3.8% | +6.9% | −2.3% |
+| 1024 × 8 | hybrid | 1912 | 1961 | 1985 | +2.6% | +4.8% | −1.2% |
+| 2048 × 8 | hybrid | 2720 | 2863 | 2783 | +5.3% | +2.1% | +2.8% |
+| 4096 × 8 | hybrid | 4703 | 4937 | 4860 | +5.0% | +3.7% | +1.6% |
+| 8192 × 8 | hybrid | 9198 | 10033 | 9982 | +9.1% | +9.4% | +0.5% |
+| 4096，其余 7 卡各 2 | main | 1958 | 1501 | 1500 | −23.4% | −23.0% | +0.0% |
+| 8192，其余 7 卡各 2 | main | 3392 | 2684 | 2658 | −20.9% | −21.9% | +1.0% |
+| 4 卡 8192，4 卡 2 | hybrid | 5758 | 5457 | 5366 | −5.2% | −6.9% | +1.7% |
+
+- 各卡行数相同时，去重省下的流量本来就藏在 GEMM 后面；多出的 pool 往返等开销使它慢 0–9%。SDMA 也慢。
+- 一卡 prefill 时，7 张卡的 combine 都挤向这张卡的入向链路，去重快 14–23%。它与 SDMA 相当；DSV4 的
+  4096 一卡 prefill 时 SDMA 只快 0.8%，去重快 15%。
+
+**EP8 不均衡程度（定 `dedup_pct`）**
+
+| 各卡行数 | 最忙卡占比 | DSV4 hybrid | 去重 | 差 | Kimi hybrid | 去重 | 差 |
+|---|---|---|---|---|---|---|---|
+| 2048，其余 7 卡各 2 | 99% | 515 | 441 | −14.3% | 1182 | 935 | −20.9% |
+| 1024，其余 7 卡各 2 | 99% | 320 | 285 | −11.0% | 765 | 686 | −10.4% |
+| 2 卡 8192，6 卡 2 | 50% | 2043 | 1793 | −12.2% | 4847 | 3751 | −22.6% |
+| 1024，1024，512，512，256，256，128，128 | 27% | 432 | 388 | −10.3% | 1018 | 1000 | −1.8% |
+| 4 卡 4096，4 卡 2 | 25% | 1292 | 1320 | +2.2% | 2926 | 2909 | −0.6% |
+| 8192，7 卡 4096 | 22% | 2156 | 2043 | −5.2% | 6209 | 6446 | +3.8% |
+| 4 卡 4096，4 卡 2048 | 17% | 1400 | 1397 | −0.2% | 3897 | 4000 | +2.7% |
+| 6 卡 4096，2 卡 2 | 17% | 1423 | 1462 | +2.7% | 3956 | 4146 | +4.8% |
+
+99% 的两行走 main 时，去重快 12–21%。
+
+**`dedup_pct`**：
+
+- 最忙卡占比 ≥ 25% 时，去重除一处外都更快；例外是 DSV4 的 4 卡 4096 + 4 卡 2，hybrid 慢 2.2%。
+- 占比 17–22% 时，−5% 到 +5%。
+- 均匀分布（12.5%）时慢。
+
+所以 `dedup_pct` 从 75 改为 25：EP4 每次调用都去重，EP8 在最忙卡 ≥ 25% 时去重。
+
+**满容量，all_to_one**（测试中，eager，ms）：
+
+| 配置 | main | main 去重 | hybrid | hybrid 去重 |
 |---|---|---|---|---|
-| 128 × 8 | 581 | 599 | +3.1% | 582 |
-| 512 × 8 | 976 | 1003 | +2.8% | 1015 |
-| 1024 × 8 | 1876 | 1925 | +2.6% | 1911 |
-| 2048 × 8 | 3270 | 3340 | +2.1% | 2711 |
-| 4096 × 8 | 5988 | 6122 | +2.2% | 4705 |
-| 8192 × 8 | 11566 | 11836 | +2.3% | 9120 |
-| 4096，其余 7 卡各 2 | 1954 | 1541 | −21.1% | 1544 |
-| 8192，其余 7 卡各 2 | 3373 | 2710 | −19.7% | 2716 |
-| 4 卡 8192，4 卡 2 | 6374 | 6359 | −0.2% | 5748 |
-
-满容量 8192 all_to_one（测试中，eager）：默认 83.9 ms，去重 87.8 ms（+4.7%）。
-
-- 默认与去重两列强制走 main；counts 列连路径一起自动选（2048 行起走 hybrid）。
-- 各卡行数相同时，每张卡算 8 倍的行，而每条链路的 combine 流量不变，combine 藏在 GEMM 后面。去重
-  只多出 epilogue 的往返（等 pool 加完、计数、取走），慢 2–3%。
-- 一张卡 prefill、其余卡几乎空闲时，7 张卡的 combine 都挤向这张卡的入向链路。去重把这部分流量降到
-  约 44%，快约 20%。
-- 所以默认按 counts 自动选：counts 列在一卡 prefill 时与去重相同，其余用例都没有启用去重。
+| Kimi EP8，mtpr 8192 | 86.8 | 76.7（−11.5%） | 70.9 | 64.2（−9.6%） |
+| DeepSeek-V4-Flash EP8，mtpr 16384 | 52.0 | 46.3（−10.9%） | 42.1 | 36.6（−12.9%） |
+| DeepSeek-V4.1-Flash EP4，mtpr 16384 | 38.6 | 33.4（−13.3%） | 35.2 | 26.9（−23.5%） |
 
 ### 未做
 
-- hybrid（large_M）路径的 combine 去重。
-- dispatch 去重：每个 (token, 目标卡) 只发一次 x。
+- hybrid 去重 kernel 的 SGPR spill 增加（Kimi 325 → 417）；DeepSeek-V4.1-Flash EP4 的 VGPR spill
+  从 2 增至 4。
+- 去重后，两卡 prefill 时 main 比 hybrid 最多快 6%：EP4 8192，8192，2，2 为 3049 vs 3221；EP8 Kimi
+  2 卡 8192 为 3516 vs 3751。policy 在这些用例走 hybrid；去重时可单独调 `hybrid_main_pct`。
+- EP4 8192 行以上 SDMA 仍快 8–11%，可考虑两者结合：SDMA 只搬去重后的 x 与 pool。
 - `dedup_pct` 只用合成的 uniform 路由定过，需在 sglang 接入后用真实专家分布再调。
+- MI300X / MI308X 未测。

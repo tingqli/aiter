@@ -72,6 +72,7 @@ def tasks(
     act="silu",
     situ=(1.0, 1.0),
     combine_dedup=False,
+    dispatch_dedup=False,
     **shape,
 ):
     """The main path's GEMM tasks for inter dim I -> SimpleNamespace(name, shared,
@@ -82,7 +83,9 @@ def tasks(
     from a 64-bit base per block. ``split``: tasks.py's (the ratio tables' loads all
     before their stores). ``a1_token``: x has one scale per token (else per 128-K
     group). ``act`` / ``situ``: GEMM1's activation (tasks.task_context's).
-    ``combine_dedup``: gemm2 pools a token's rows here (pool_flush)."""
+    ``combine_dedup``: gemm2 pools a token's rows here (pool_flush).
+    ``dispatch_dedup`` (with ``combine_dedup``): gemm1 reads a row's x and scales at
+    its token's x slot (``mega``)."""
     H, topk, e_local, npes = shape["H"], shape["topk"], shape["e_local"], shape["npes"]
     token_shift = shape["token_shift"]
     BM = BLOCK_M
@@ -98,6 +101,8 @@ def tasks(
     # pool_flush takes the pools of FLUSH_PASSES scatter passes at once
     TCAP, GROUPS, G = 1 << token_shift, H // 64, NO // 64
     FLUSH_PASSES = 2
+    X_SLOTS = npes << token_shift  # dispatch_dedup: x rows of every rank's tokens
+    assert combine_dedup or not dispatch_dedup
     ARRIVED = layout(e_local, npes)["ARRIVED"]
     assert H % 512 == 0 and I % NI == 0 and H % NO == 0
     assert LDS_BYTES <= LDS_BYTES_MAX, LDS_BYTES
@@ -149,7 +154,13 @@ def tasks(
         a, th, n_valid, bx_m, rows_cap = task(t, block)
         ra = fx.Int64(fx.ptrtoint(t.a["pRecvA"]))
 
+        def x_row(row):  # dispatch_dedup: a row's x slot; padding: past the end
+            sid = t.a["pDownIds"][bx_m + fx.min(row, n_valid - 1)]
+            return (row < n_valid).select(sid & (X_SLOTS - 1), fx.Int32(X_SLOTS))
+
         def row_base16(row):  # sorted rows of the block; padding: past the end
+            if const_expr(dispatch_dedup):
+                return x_row(row) * (H // 16)
             if const_expr(wide):  # A's descriptor starts at the block
                 return (row < n_valid).select(row * (H // 16), fx.Int32(BM * (H // 16)))
             return (row < n_valid).select(
@@ -157,6 +168,8 @@ def tasks(
             )
 
         def srow_of(rr):  # a padding row's scales read past the end: 0
+            if const_expr(dispatch_dedup):
+                return x_row(rr) * G1X
             return (rr < n_valid).select((bx_m + rr) * G1X, rows_cap * G1X)
 
         def wait():  # every route of the block arrived
@@ -169,6 +182,20 @@ def tasks(
             done_at = (SCHED_EXPECTED + t.a["num_blocks"] + block) * 4
             lane0_add(t.lane, t.sched + fx.Int64(done_at), 1)
 
+        def a_src():
+            if const_expr(dispatch_dedup):
+                return ra, fx.Int64(X_SLOTS * H)
+            return (
+                (ra + fx.Int64(bx_m) * H if wide else ra),
+                (fx.Int64(BM * H) if wide else fx.Int64(rows_cap) * H),
+            )
+
+        def scale_src():
+            base = fx.Int64(fx.ptrtoint(t.a["pRecvScale"]))
+            if const_expr(dispatch_dedup):
+                return base, fx.Int64(X_SLOTS * G1X * 4)
+            return base, fx.Int64(rows_cap) * (G1X * 4)
+
         taken, after_k = next_ticket(t)
         gemm1_task(
             t.state,
@@ -179,15 +206,9 @@ def tasks(
             bx_m,
             th,
             bcm=bcm1,
-            a_src=lambda: (
-                (ra + fx.Int64(bx_m) * H if wide else ra),
-                (fx.Int64(BM * H) if wide else fx.Int64(rows_cap) * H),
-            ),
+            a_src=a_src,
             row_base16=row_base16,
-            scale_src=lambda: (
-                fx.Int64(fx.ptrtoint(t.a["pRecvScale"])),
-                fx.Int64(rows_cap) * (G1X * 4),
-            ),
+            scale_src=scale_src,
             srow_of=srow_of,
             wait=wait,
             split=split,
@@ -379,7 +400,7 @@ def tasks(
             + f"_x{shape['xcds']}_n{npes}"
             + ("_wide" if wide else "")
             + ("_a1t" if a1_token else "")
-            + ("_cd" if combine_dedup else "")
+            + ("_dd" if dispatch_dedup else "_cd" if combine_dedup else "")
         ),
         shared=Shared,
         setup=setup,
@@ -401,6 +422,7 @@ def build_kernel(
     act="silu",
     situ=(1.0, 1.0),
     combine_dedup=False,
+    dispatch_dedup=False,
     **shape,
 ):
     """The main path's mega kernel launcher (``tasks``' arguments)."""
@@ -418,6 +440,7 @@ def build_kernel(
         act=act,
         situ=situ,
         combine_dedup=combine_dedup,
+        dispatch_dedup=dispatch_dedup,
         **shape,
     )
     return mega_kernel(
@@ -436,5 +459,6 @@ def build_kernel(
         wide=wide,
         a1_token=a1_token,
         combine_dedup=combine_dedup,
+        dispatch_dedup=dispatch_dedup,
         **shape,
     )

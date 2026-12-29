@@ -41,18 +41,21 @@ class RoutePolicy:
     hybrid: bool = True
     hybrid_main_pct: int = 0
     hybrid_main_max: int = 0
-    # The combine dedup (an instance built with combine_dedup): a main-path call where
-    # the busiest rank passes at least dedup_pct percent of the rows (0: never). Kimi-
-    # K3.1-Pro EP8 on MI325X (main path, uniform routing, calls back to back): 4096 /
-    # 8192 rows on one rank and 2 on the others 21% / 19% faster; equal rows on every
-    # rank 2-3% slower (its pools' round trips in GEMM2's epilogue, while the default
-    # combine's traffic already hides under the GEMMs); 8192 on four ranks, 2 on four:
-    # even.
-    dedup_pct: int = 75
+    # The dedup (an instance built with dedup): a main or hybrid call where the busiest
+    # rank passes at least dedup_pct percent of the rows (0: never), so on 4 ranks every
+    # call. MI325X (dispatch and combine dedup vs the same path without, uniform
+    # routing, calls back to back): DeepSeek-V4.1-Flash on 4 ranks 5-18% faster from 512
+    # to 16384 rows per rank, 28% with one or two ranks prefilling (128: 1-7% slower,
+    # small_M's there); on 8 ranks (DeepSeek-V4-Flash, Kimi-K3.1-Pro) with the busiest
+    # at 25% of the rows or more 1-23% faster (4096 on four ranks and 2 on four:
+    # DeepSeek-V4-Flash's hybrid 2% slower), at 17-22% -5..+5%, every rank the same
+    # 0-9% slower (the links do not bound those calls; the pools' round trips in the
+    # Down epilogue add to them).
+    dedup_pct: int = 25
 
-    def combine_dedup(self, counts):
-        """Whether a main-path call whose ranks pass ``counts`` rows runs the combine
-        dedup: the busiest rank passes at least ``dedup_pct`` percent of the rows."""
+    def dedup(self, counts):
+        """Whether a call whose ranks pass ``counts`` rows runs the dedup: the busiest
+        rank passes at least ``dedup_pct`` percent of the rows."""
         rows = [max(int(c), 1) for c in counts]
         pct = self.dedup_pct
         return 0 < pct and 100 * max(rows) >= pct * sum(rows)

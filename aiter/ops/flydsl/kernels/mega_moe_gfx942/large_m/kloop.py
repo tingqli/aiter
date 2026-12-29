@@ -64,17 +64,18 @@ def threads(tid):
     return lane, wave, group, group, _uniform(wave % 4)
 
 
-def sorted_ids(p_sorted_ids, rows_cap, row0, num_tokens, topk):
+def sorted_ids(p_sorted_ids, rows_cap, row0, num_tokens, topk, token_mask=TOKEN_MASK):
     """(route_ids, decode) of the sorted IDs ((slot << 24) | token) of the block from
     sorted row ``row0`` on (``rows_cap`` rows in all): route_ids(rows) loads the IDs of
-    its ``rows``, decode(id) -> (token, valid)."""
+    its ``rows``, decode(id) -> (token, valid). ``token_mask``: the token's bits (the
+    combine dedup's down ids hold a count above them)."""
     rsrc = _rsrc_of(p_sorted_ids, rows_cap * 4)
 
     def route_ids(rows):
         return [_load_i32(rsrc, (row0 + row) * 4) for row in rows]
 
     def decode(fused):
-        token = fused & TOKEN_MASK
+        token = fused & token_mask
         slot = (fused >> 24) & 255
         return token, (token < num_tokens) & (slot < topk)
 

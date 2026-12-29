@@ -15,6 +15,7 @@ import flydsl.expr as fx
 from flydsl.expr import const_expr, gpu, range_constexpr, rocdl
 from flydsl.expr import math as fmath
 from flydsl.expr.typing import T
+from flydsl.expr.typing import Vector as Vec
 
 from .atomic import (
     _atomic_add_at,
@@ -58,6 +59,11 @@ OOB_OFFSET = 0x7FFF0000
 # last one adds the pool into the source's out once. Its arguments after the engine's.
 COUNT_SHIFT = 20
 DEDUP_POINTERS = ["pTopkIds", "pAcc", "pAccCnt"]
+# The dispatch dedup (``dispatch_dedup``, with the combine dedup): a token's x row and
+# scales go once to each rank that has routes of it, to its x slot there, receive row
+# source << token_shift | token (the down id's low bits), which GEMM1 reads. Of the
+# token's routes to a rank, the first in send order (the plan's route table) sends
+# them, the down id and weight of every one of them, and then counts each in.
 # The kernel's arguments every engine has (each lists them in its kernarg order).
 POINTERS = (
     ["pRecvA", "pW1", "pA2", "pA2Scale", "pRecvScale", "pW1Scale", "pW2", "pW2Scale"]
@@ -106,6 +112,7 @@ def mega_kernel(
     attrs=None,
     a1_token=False,
     combine_dedup=False,
+    dispatch_dedup=False,
 ):
     """The mega kernel's launcher (512 threads per workgroup, about one per CU).
     ``shared``: the LDS struct, whose i32 array ``ab`` words 0 .. 4 the ticket scan and
@@ -118,6 +125,7 @@ def mega_kernel(
     ``block`` is a task (its first block * 2 + large), ``expert`` its first block's.
     ``a1_token``: x has one scale per token (else one per 128 columns).
     ``combine_dedup``: the producers write each route's count field (COUNT_SHIFT).
+    ``dispatch_dedup`` (with ``combine_dedup``): they send x once per token and rank.
     """
     # A closure value: FlyDSL's cache key holds closure scalars but not the module
     # globals that nested functions read.
@@ -131,6 +139,11 @@ def mega_kernel(
     assert 0 < topk <= 16 and H % 512 == 0 and H // 128 * 4 <= 16 * 64
     # the count field above the source rank's bits and below the slot's (bit 24)
     assert not combine_dedup or token_shift + (npes - 1).bit_length() <= COUNT_SHIFT
+    assert combine_dedup or not dispatch_dedup
+    x_slots = npes << token_shift  # dispatch_dedup: x rows of every rank's tokens
+    assert not dispatch_dedup or x_slots * H <= OOB_OFFSET, (x_slots, H)
+    block_shift = block_m.bit_length() - 1
+    assert 1 << block_shift == block_m
     # an fp8 x row in 1 KiB parts, 16 B per lane; a 512 B last part on lanes 0-31
     x_parts = -(-H // 1024)
     tail_part = x_parts - 1 if H % 1024 else -1
@@ -278,8 +291,11 @@ def mega_kernel(
             w_rsrc = _rsrc_of(a["pTopkW"], num_routes * 4)
             route_rsrc = _rsrc_of(a["pSendRoute"], num_routes * 4)
             info_rsrc = _rsrc_of(a["pSendInfo"], num_routes * 4)
-            if const_expr(combine_dedup):
+            if const_expr(combine_dedup and not dispatch_dedup):
                 ids_rsrc = _rsrc_of(a["pTopkIds"], num_routes * 4)
+            if const_expr(dispatch_dedup):
+                # the send list, then the route table: (info, send position) by route
+                pairs_rsrc = _rsrc_of(a["pSendInfo"], num_routes * 12)
             oob = fx.Int32(OOB_OFFSET)
             scale_lane = lane < scale_lanes
             # Lane r < npes holds the (lo, hi) halves of rank r's buffer bases.
@@ -325,6 +341,105 @@ def mega_kernel(
                 if const_expr(part == tail_part):
                     return ok & (lane < 32)
                 return ok
+
+            def send_once(ok, token, dest, data, scales, weight, pair, position):
+                """dispatch_dedup: a route's sends, if it is the first of its token's
+                routes to ``dest`` in send order (at ``position``): x and its scales to
+                the token's x slot there, and on lane k < topk the token's k-th route's
+                down id and ``weight`` (``pair``: its info, send position) if it goes
+                there too -> (owner, that lane's route goes there, its row, dest)."""
+                info_k, pos_k = pair
+                same = (
+                    ok
+                    & (lane < topk)
+                    & (info_k >= 0)
+                    & (expert_rank(info_k >> info_row_bits) == dest)
+                )
+                earlier = fx.Int64(rocdl.ballot(T.i64, _raw(same & (pos_k < position))))
+                owner = ok & (earlier == fx.Int64(0))
+                x_row = (a["me"] << token_shift) | token
+                a_dst = peer_rsrc(0, dest, x_slots * H)
+                for part in range_constexpr(x_parts):
+                    a_off = lane * 16 + part * 1024 + x_row * H
+                    raw_store(
+                        data[part],
+                        a_dst,
+                        in_part(owner, part).select(a_off, oob),
+                        aux=P2P_AUX,
+                    )
+                raw_store(
+                    scales,
+                    peer_rsrc(1, dest, x_slots * scale_bytes),
+                    (owner & scale_lane).select(lane * 16 + x_row * scale_bytes, oob),
+                    aux=P2P_AUX,
+                )
+                routes_here = fx.Int32(
+                    fmath.ctpop(fx.Int64(rocdl.ballot(T.i64, _raw(same))))
+                )
+                sib_row = info_k & ((1 << info_row_bits) - 1)
+                sib_off = (owner & same).select(sib_row * 4, oob)
+                down_id = (x_row | (lane << 24)) | (
+                    ((routes_here - 1) & 15) << COUNT_SHIFT
+                )
+                for which, value in ((2, down_id), (3, weight)):
+                    raw_store(
+                        value.ir_value(),
+                        peer_rsrc(which, dest, rows_cap * 4),
+                        sib_off,
+                        aux=P2P_AUX,
+                    )
+                return owner, same, sib_row, dest
+
+            def send_route(ok, token, slot, row, dest, data, scales, weight, expert_k):
+                """A route's x row, scales, down id and weight to its receive ``row`` on
+                ``dest`` (``expert_k``: combine_dedup's, lane k < topk the token's k-th
+                expert)."""
+                if const_expr(wide):
+                    # a route not sent: an empty descriptor drops its stores
+                    a_dst = peer_rsrc(
+                        0, dest, ok.select(fx.Int32(H), fx.Int32(0)), row=row
+                    )
+                else:
+                    a_dst = peer_rsrc(0, dest, rows_cap * H)
+                for part in range_constexpr(x_parts):
+                    a_off = lane * 16 + part * 1024
+                    if const_expr(not wide):
+                        # (a wide descriptor ends at the row)
+                        a_off = in_part(ok, part).select(a_off + row * H, oob)
+                    raw_store(data[part], a_dst, a_off, aux=P2P_AUX)
+                raw_store(
+                    scales,
+                    peer_rsrc(1, dest, rows_cap * scale_bytes),
+                    (ok & scale_lane).select(lane * 16 + row * scale_bytes, oob),
+                    aux=P2P_AUX,
+                )
+                row_off = (ok & (lane == 0)).select(row * 4, oob)
+                down_id = (a["me"] << token_shift | token) | (slot << 24)
+                if const_expr(combine_dedup):
+                    # the token's routes to this rank (the plan sends exactly the
+                    # ones to a valid expert)
+                    same = (
+                        ok
+                        & (lane < topk)
+                        & _valid_expert(expert_k, npes * e_local)
+                        & (expert_rank(expert_k) == dest)
+                    )
+                    routes_here = fx.Int32(
+                        fmath.ctpop(fx.Int64(rocdl.ballot(T.i64, _raw(same))))
+                    )
+                    down_id = down_id | (((routes_here - 1) & 15) << COUNT_SHIFT)
+                raw_store(
+                    down_id.ir_value(),
+                    peer_rsrc(2, dest, rows_cap * 4),
+                    row_off,
+                    aux=P2P_AUX,
+                )
+                raw_store(
+                    weight.ir_value(),
+                    peer_rsrc(3, dest, rows_cap * 4),
+                    row_off,
+                    aux=P2P_AUX,
+                )
 
             # Producer workgroup ``index`` sends chunks index, index + producers, ... of
             # the send list (sorted by when the destinations need the routes), its waves
@@ -384,13 +499,27 @@ def mega_kernel(
                         (ok & scale_lane).select(lane * 16 + token * scale_bytes, oob),
                     )
                     weight = _load_i32(w_rsrc, ok.select(route * 4, oob))
-                    # combine_dedup: lane k < topk holds the token's k-th expert
+                    # combine_dedup: lane k < topk holds the token's k-th expert;
+                    # dispatch_dedup: the token's k-th route's (info, send position)
+                    # and weight
                     expert_k = None
-                    if const_expr(combine_dedup):
+                    if const_expr(combine_dedup and not dispatch_dedup):
                         expert_k = _load_i32(
                             ids_rsrc,
                             (ok & (lane < topk)).select((token * topk + lane) * 4, oob),
                         )
+                    if const_expr(dispatch_dedup):
+                        sib = ok & (lane < topk)
+                        sib_route = token * topk + lane
+                        pair = Vec(
+                            raw_load(
+                                T.vec(2, T.i32),
+                                pairs_rsrc,
+                                sib.select((num_routes + 2 * sib_route) * 4, oob),
+                            )
+                        )
+                        expert_k = (fx.Int32(pair[0]), fx.Int32(pair[1]))
+                        weight = _load_i32(w_rsrc, sib.select(sib_route * 4, oob))
                     pending.append(
                         (
                             route,
@@ -402,8 +531,10 @@ def mega_kernel(
                             scales,
                             weight,
                             expert_k,
+                            lane_value(position, j) if dispatch_dedup else None,
                         )
                     )
+                arrivals = []
                 for (
                     route,
                     info,
@@ -414,67 +545,52 @@ def mega_kernel(
                     scales,
                     weight,
                     expert_k,
+                    position_j,
                 ) in pending:
                     row = info & ((1 << info_row_bits) - 1)
                     dest = ok.select(expert_rank(info >> info_row_bits), fx.Int32(0))
-                    if const_expr(wide):
-                        # a route not sent: an empty descriptor drops its stores
-                        a_dst = peer_rsrc(
-                            0, dest, ok.select(fx.Int32(H), fx.Int32(0)), row=row
+                    if const_expr(dispatch_dedup):
+                        arrivals.append(
+                            send_once(
+                                ok,
+                                token,
+                                dest,
+                                data,
+                                scales,
+                                weight,
+                                expert_k,
+                                position_j,
+                            )
                         )
                     else:
-                        a_dst = peer_rsrc(0, dest, rows_cap * H)
-                    for part in range_constexpr(x_parts):
-                        a_off = lane * 16 + part * 1024
-                        if const_expr(not wide):
-                            # (a wide descriptor ends at the row)
-                            a_off = in_part(ok, part).select(a_off + row * H, oob)
-                        raw_store(data[part], a_dst, a_off, aux=P2P_AUX)
-                    raw_store(
-                        scales,
-                        peer_rsrc(1, dest, rows_cap * scale_bytes),
-                        (ok & scale_lane).select(lane * 16 + row * scale_bytes, oob),
-                        aux=P2P_AUX,
-                    )
-                    row_off = (ok & (lane == 0)).select(row * 4, oob)
-                    down_id = (a["me"] << token_shift | token) | (slot << 24)
-                    if const_expr(combine_dedup):
-                        # the token's routes to this rank (the plan sends exactly the
-                        # ones to a valid expert)
-                        same = (
-                            ok
-                            & (lane < topk)
-                            & _valid_expert(expert_k, npes * e_local)
-                            & (expert_rank(expert_k) == dest)
+                        send_route(
+                            ok, token, slot, row, dest, data, scales, weight, expert_k
                         )
-                        routes_here = fx.Int32(
-                            fmath.ctpop(fx.Int64(rocdl.ballot(T.i64, _raw(same))))
-                        )
-                        down_id = down_id | (((routes_here - 1) & 15) << COUNT_SHIFT)
-                    raw_store(
-                        down_id.ir_value(),
-                        peer_rsrc(2, dest, rows_cap * 4),
-                        row_off,
-                        aux=P2P_AUX,
-                    )
-                    raw_store(
-                        weight.ir_value(),
-                        peer_rsrc(3, dest, rows_cap * 4),
-                        row_off,
-                        aux=P2P_AUX,
-                    )
                 rocdl.s_waitcnt(vmcnt=0)
-                expert = infos >> info_row_bits
-                source = expert_rank(expert) & (npes - 1)
-                ws_lo, ws_hi = [
-                    fx.Uint32(fx.gpu.shuffle_idx(half, source, 64)) for half in bases[4]
-                ]
-                block_of_row = (infos & ((1 << info_row_bits) - 1)) // block_m
-                arrived = fx.Int64(
-                    (fx.Uint64(ws_hi) << 32) | fx.Uint64(ws_lo)
-                ) + fx.Int64((ARRIVED + block_of_row) * 4)
-                if send:
-                    _atomic_add_at(arrived, 1, "one-as")
+                if const_expr(dispatch_dedup):
+                    for owner, same, sib_row, dest in arrivals:
+                        if owner:
+                            lo, hi = [
+                                fx.Uint32(_readlane(half, dest)) for half in bases[4]
+                            ]
+                            arrived = fx.Int64(
+                                (fx.Uint64(hi) << 32) | fx.Uint64(lo)
+                            ) + fx.Int64((ARRIVED + (sib_row >> block_shift)) * 4)
+                            if same:
+                                _atomic_add_at(arrived, 1, "one-as")
+                else:
+                    expert = infos >> info_row_bits
+                    source = expert_rank(expert) & (npes - 1)
+                    ws_lo, ws_hi = [
+                        fx.Uint32(fx.gpu.shuffle_idx(half, source, 64))
+                        for half in bases[4]
+                    ]
+                    block_of_row = (infos & ((1 << info_row_bits) - 1)) // block_m
+                    arrived = fx.Int64(
+                        (fx.Uint64(ws_hi) << 32) | fx.Uint64(ws_lo)
+                    ) + fx.Int64((ARRIVED + block_of_row) * 4)
+                    if send:
+                        _atomic_add_at(arrived, 1, "one-as")
                 chunk = index + producers * _uniform(claimed)
 
         def prefetch_hook():

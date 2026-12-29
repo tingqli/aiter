@@ -293,7 +293,9 @@ def _run_paths(mega, tokens, paths, inputs, stale, graph, ret):
             if path == "main":
                 return mega.forward(x, wts, ids, route="main")
             if path == "main dedup":
-                return mega.forward(x, wts, ids, route="main", combine_dedup=True)
+                return mega.forward(x, wts, ids, route="main", dedup=True)
+            if path == "hybrid dedup":
+                return mega.forward(x, wts, ids, route="hybrid", dedup=True)
             if path == "counts":
                 # sglang's call with the ranks' counts: they pick path and combine
                 return mega.forward(x, wts, ids, counts=tokens)
@@ -343,7 +345,7 @@ def test_mega_moe_gfx942(x_quant, tokens, graph):
     every rank); ``graph``: replay a captured CUDA graph instead of eager calls. A
     decode batch (at most small_M's rows on every rank) runs small_M, any other main,
     the hybrid path and the hybrid path on x quantized beforehand ("hybrid pq"); with
-    --combine-dedup also the main path's combine dedup ("main dedup") and the call with
+    --dedup also both paths' dedup ("main dedup", "hybrid dedup") and the call with
     the ranks' counts ("counts")."""
     rank, mega = _STATE["rank"], _STATE["layers"][x_quant]
     seed = _STATE["case"] = _STATE.get("case", 0) + 2
@@ -353,8 +355,8 @@ def test_mega_moe_gfx942(x_quant, tokens, graph):
         paths = ["small"]
     else:
         paths = ["main", "hybrid", "hybrid pq"]
-        if _STATE.get("combine_dedup"):
-            paths += ["main dedup", "counts"]
+        if _STATE.get("dedup"):
+            paths += ["main dedup", "hybrid dedup", "counts"]
     ret = {"gfx": get_gfx_runtime()}
     return _run_paths(mega, tokens, paths, inputs, stale, graph, ret)
 
@@ -365,14 +367,14 @@ def test_mega_moe_gfx942_capacity(mtpr, routing):
     "uniform" or "all_to_one" (every route of every rank to rank 0). At 16384 on 8 ranks
     the receive rows take 3 to 4 GiB (the wide kernels); all_to_one fills past 2 GiB.
     Past ExtendRuntime.big_tokens rows the main path (on MI300X the hybrid path too) runs
-    its cached-W variant. With --combine-dedup the main path's combine dedup too."""
+    its cached-W variant. With --dedup both paths' dedup too."""
     rank, mega = _STATE["rank"], _STATE["capacity"]
     tokens = (mtpr,) * WORLD
     seed = _STATE["case"] = _STATE.get("case", 0) + 2
     inputs = _make_inputs(tokens, rank, seed, routing, padding=False)
     stale = _make_inputs(tokens, rank, seed + 1, padding=False)
     ret = {"gfx": get_gfx_runtime()}
-    paths = ["main", "hybrid"] + (["main dedup"] if _STATE.get("combine_dedup") else [])
+    paths = ["main", "hybrid"] + (DEDUP_PATHS if _STATE.get("dedup") else [])
     return _run_paths(mega, tokens, paths, inputs, stale, False, ret)
 
 
@@ -382,6 +384,8 @@ def test_mega_moe_gfx942_capacity(mtpr, routing):
 # multiples of 256 past them.
 HYBRID_ROWS = (1, 64, 96, 97, 112, 113, 127, 128, 129, 160, 161, 192, 193, 200, 255)
 HYBRID_ROWS += (256, 257, 300, 384, 385, 416, 417, 448, 449, 511, 512, 513, 700)
+# --dedup: both paths' dedup, checked as the paths
+DEDUP_PATHS = ["main dedup", "hybrid dedup"]
 
 
 def test_hybrid_tails(x_quant):
@@ -389,7 +393,7 @@ def test_hybrid_tails(x_quant):
     tasks and 128-row main tasks, on the layer of ``x_quant``: experts k of the first
     and of the last rank receive HYBRID_ROWS[k] rows each, from every rank (rank r sends
     1/WORLD of them, the first ranks one more), and row 1 of x holds a NaN; the main path
-    on the same rows."""
+    on the same rows (with --dedup both paths' dedup too)."""
     rank, mega = _STATE["rank"], _STATE["layers"][x_quant]
     experts = list(range(len(HYBRID_ROWS)))
     experts += [(WORLD - 1) * E_LOCAL + k for k in range(len(HYBRID_ROWS))]
@@ -413,7 +417,8 @@ def test_hybrid_tails(x_quant):
     # padding: row 1 of x holds a NaN (the ids are the ones above)
     x, wts, _ = _make_inputs(tokens, rank, seed)
     stale = _make_inputs(tokens, rank, seed + 1, padding=False)
-    _run_paths(mega, tokens, ["main", "hybrid"], (x, wts, ids), stale, False, {})
+    paths = ["main", "hybrid"] + (DEDUP_PATHS if _STATE.get("dedup") else [])
+    _run_paths(mega, tokens, paths, (x, wts, ids), stale, False, {})
 
 
 def _layer(rank, weights, mtpr, small_mtpr=SMALL_MTPR, policy=None, x_quant=None):
@@ -445,7 +450,7 @@ def _layer(rank, weights, mtpr, small_mtpr=SMALL_MTPR, policy=None, x_quant=None
         small_m_mtprs=(small_mtpr,),
         route_policy=policy,
         x_quant=x_quant or _STATE.get("x_quant", "per_1x128"),
-        combine_dedup=_STATE.get("combine_dedup", False),
+        dedup=_STATE.get("dedup", False),
     )
     mega.bind_weights(w1, w1_scale, w2, w2_scale)
     _STATE["beat"] = time.monotonic()
@@ -498,20 +503,16 @@ def test_refusals(shuffled):
             ValueError,
             lambda: MegaMoEGfx942.prepare_weights(w1, low_scale, w2, w2_scale),
         ),
-        # (before anything launches: the path and the combine are picked first)
-        "combine_dedup on the hybrid path": (
+        # (before anything launches: the path and the dedup are picked first)
+        "dedup on small_M": (
             ValueError,
-            lambda: mega.forward(
-                x[:1], wts[:1], ids[:1], route="hybrid", combine_dedup=True
-            ),
+            lambda: mega.forward(x[:1], wts[:1], ids[:1], route="small_M", dedup=True),
         ),
     }
-    if not _STATE.get("combine_dedup"):
-        cases["combine_dedup on an instance built without it"] = (
+    if not _STATE.get("dedup"):
+        cases["dedup on an instance built without it"] = (
             ValueError,
-            lambda: mega.forward(
-                x[:1], wts[:1], ids[:1], route="main", combine_dedup=True
-            ),
+            lambda: mega.forward(x[:1], wts[:1], ids[:1], route="main", dedup=True),
         )
     for name, (error, call) in cases.items():
         try:
@@ -572,7 +573,7 @@ def _worker(rank, port, args):
         shuffled, ref_weights = _make_weights(rank)
         weights = MegaMoEGfx942.prepare_weights(*shuffled)
         _STATE.update(rank=rank, weights=weights, ref_weights=ref_weights)
-        _STATE["combine_dedup"] = args.combine_dedup
+        _STATE["dedup"] = args.dedup
         # an instance per x quant, each with every path
         _STATE["layers"] = {
             q: _layer(rank, weights, MTPR, x_quant=q) for q in args.x_quant
@@ -684,10 +685,10 @@ def main():
         "or per token (at full capacity the first)",
     )
     parser.add_argument(
-        "--combine-dedup",
+        "--dedup",
         action="store_true",
-        help="build the layers with combine_dedup and also run the main path's combine "
-        "dedup ('main dedup') and the call with the ranks' counts ('counts')",
+        help="build the layers with dedup and also run both paths' dedup ('main "
+        "dedup', 'hybrid dedup') and the call with the ranks' counts ('counts')",
     )
     args = parser.parse_args()
     # one spawn of WORLD ranks per configuration

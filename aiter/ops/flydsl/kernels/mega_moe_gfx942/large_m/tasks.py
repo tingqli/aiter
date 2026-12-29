@@ -39,6 +39,8 @@ def tasks(
     a1_token=False,
     act="silu",
     situ=(1.0, 1.0),
+    combine_dedup=False,
+    dispatch_dedup=False,
     **shape,
 ):
     """large_M's GEMM tasks -> SimpleNamespace(gateup, down, gate_tiles, down_tiles) for
@@ -47,17 +49,32 @@ def tasks(
     done counters and scale flag a task uses: 256 (large_M: a task is a block) or 128
     (hybrid: a task spans two blocks, ``block`` the first); ``a2s``: the argument of the
     transposed a2 scales; ``a1_token``: one A scale per token (else per 128-K group);
-    ``act`` / ``situ``: GEMM1's activation (gateup_task_emitter's)."""
+    ``act`` / ``situ``: GEMM1's activation (gateup_task_emitter's);
+    ``combine_dedup`` / ``dispatch_dedup``: ``main.tasks``' (Down pools a token's rows
+    here, GateUp reads x and its scales at the token's x slot)."""
     H, topk, e_local, npes = shape["H"], shape["topk"], shape["e_local"], shape["npes"]
     token_shift = shape["token_shift"]
     KB = H // 128
     ARRIVED = layout(e_local, npes)["ARRIVED"]
     PER = SORT_BLOCK_M // block_m  # blocks per task
     assert PER in (1, 2), block_m
+    assert combine_dedup or not dispatch_dedup
+    X_SLOTS = npes << token_shift  # dispatch_dedup: x rows of every rank's tokens
     gateup = gateup_task_emitter(
-        I, H, topk, e_local, float(swiglu_limit), wide, a1_token, act, situ
+        I,
+        H,
+        topk,
+        e_local,
+        float(swiglu_limit),
+        wide,
+        a1_token,
+        act,
+        situ,
+        X_SLOTS if dispatch_dedup else 0,
     )
-    down = down_task_emitter(H, I, topk, e_local, token_shift, wide)
+    down = down_task_emitter(
+        H, I, topk, e_local, token_shift, wide, npes if combine_dedup else 0
+    )
     # Closures must hold the emitters themselves: FlyDSL's cache key only recurses into
     # callable closure values.
     emit_gateup, emit_down = gateup.emit, down.emit
@@ -97,13 +114,20 @@ def tasks(
                 has_side_effects=True,
             )
         )
-        src = _rsrc_of(t.a["pRecvScale"], rows * (KB * 4))
+        src = _rsrc_of(
+            t.a["pRecvScale"], (X_SLOTS if dispatch_dedup else rows) * (KB * 4)
+        )
         dst = _rsrc_of(t.a["pRecvScaleT"], rows * (KB * 4))
         row = t.tid % SORT_BLOCK_M
         half = _uniform(t.tid // SORT_BLOCK_M)
         sorted_row = row0 + row
+        x_row = sorted_row
+        if const_expr(dispatch_dedup):
+            # its token's x slot: the down id's low bits
+            sid = _load_i32(_rsrc_of(t.a["pDownIds"], rows * 4), sorted_row * 4)
+            x_row = sid & (X_SLOTS - 1)
         src_offset = (row < expected).select(
-            sorted_row * (KB * 4) + half * (KB * 2), fx.Int32(OOB_OFFSET)
+            x_row * (KB * 4) + half * (KB * 2), fx.Int32(OOB_OFFSET)
         )
         words = []
         for p in range_constexpr(len(LOADS)):
@@ -160,8 +184,8 @@ def tasks(
             a[a2s],
             a["pRecvScale" if a1_token else "pRecvScaleT"],
             a["pW1Scale"],
-            a["pGuIds"],
-            t.rows_cap,
+            a["pDownIds" if dispatch_dedup else "pGuIds"],
+            fx.Int32(X_SLOTS) if dispatch_dedup else t.rows_cap,
             t.rows_cap,
             block * block_m,
             tile,
@@ -204,6 +228,7 @@ def tasks(
             t.tid,
             hook,
             rows,
+            (a["pAcc"], a["pAccCnt"], a["me"]) if combine_dedup else None,
         )
         return holder[0]
 

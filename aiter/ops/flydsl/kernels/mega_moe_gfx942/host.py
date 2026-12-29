@@ -110,8 +110,9 @@ class Layer:
     """One rank's MoE layer: ``mtpr`` max_tok_per_rank, ``swiglu_limit`` 0 for none,
     ``cus`` / ``xcds`` the GPU's; ``a1_token``: x quantized with one scale per token
     (else per 1x128); ``act``: GEMM1's activation, "silu" or "situv2" with ``situ`` =
-    (beta, linear_beta); ``combine_dedup``: the main path also builds its combine-dedup
-    kernels (``mega.COUNT_SHIFT``; pools: ``RowBuffers.pools``), which a call picks."""
+    (beta, linear_beta); ``dedup``: both extend paths also build their dedup kernels (x
+    once per token and rank, one sum per token and rank: ``mega.COUNT_SHIFT``; pools:
+    ``RowBuffers.pools``), which a call picks."""
 
     rank: int
     world_size: int
@@ -126,7 +127,7 @@ class Layer:
     a1_token: bool = False
     act: str = "silu"
     situ: tuple = (1.0, 1.0)
-    combine_dedup: bool = False
+    dedup: bool = False
 
     @property
     def e_local(self):
@@ -148,9 +149,10 @@ class RowBuffers:
     call runs one path, between a count exchange and a finish barrier all ranks enter):
     in the MORI heap the receive rows (fp8 x, scales, down ids, route weights) and the
     bf16 output; in device memory fp8 x, GEMM1's fp8 output and its scales;
-    ``x_groups``: x scales per row; ``pool_ranks``: with the combine dedup, the ranks
-    whose tokens have a bf16 pool [pool_ranks][tokens][H] here and a counter per 64 of
-    its columns, all 0 between calls (a call's last add into a pool takes it). Collective.
+    ``x_groups``: x scales per row; ``pool_ranks``: with the dedup, the ranks whose
+    tokens have a bf16 pool [pool_ranks][tokens][H] here and a counter per 64 of its
+    columns, all 0 between calls (a call's last add into a pool takes it); the dedup's
+    x slots are the first receive rows. Collective.
     """
 
     def __init__(self, rows, tokens, model_dim, inter_dim, x_groups, pool_ranks=0):
@@ -281,7 +283,8 @@ class ExtendRuntime:
             "pExpertIds": zeros(self.nblk),
             "pGuIds": zeros(S),
             "pSendRoute": zeros(routes),
-            "pSendInfo": zeros(routes),
+            # dedup: also the plan's route table, (info, send position) by route
+            "pSendInfo": zeros(3 * routes if L.dedup else routes),
             "pRouteIdx": zeros(routes),
             "pPlan": zeros(o["PLAN_TASK_INTS" if hybrid else "PLAN_INTS"]),
             "pCalls": zeros(1),
@@ -292,8 +295,10 @@ class ExtendRuntime:
             # the hybrid path's prep: main tasks only (per call)
             "main_only": 0,
         }
-        if L.combine_dedup:
+        if L.dedup:
+            # the x slots: the first receive rows
             assert rows.pools is not None and rows.tokens == tcap, rows.tokens
+            assert S >= L.world_size * tcap, (S, tcap)
             self.args["pAcc"], self.args["pAccCnt"] = rows.pools
         if hybrid:
             # the large tasks' A scales, transposed block by block from recv_scale (per
@@ -318,6 +323,17 @@ class ExtendRuntime:
             wide=self.wide,
             **({"tasks": True} if hybrid else {}),
         )
+        self.plan_dedup_k = None
+        if L.dedup:
+            self.plan_dedup_k = launcher(
+                comm.compile_ep_plan,
+                d,
+                **ep,
+                block_m=bm,
+                wide=self.wide,
+                **({"tasks": True} if hybrid else {}),
+                route_table=True,
+            )
         self.finish_k = launcher(comm.mega_finish_kernel, d, **ep)
         key = {
             "H": H,
@@ -344,24 +360,26 @@ class ExtendRuntime:
         # E_LOCAL / 8 tokens (an expert's rows span several blocks, which re-read its W)
         # cache gemm1's W, and gemm2's with cache modifier 1.
         self.big_tokens = bm * e_local // 8
-        if kind == "main" or (hybrid and L.cus in HYBRID_CACHE_W):
+        cache_w = kind == "main" or (hybrid and L.cus in HYBRID_CACHE_W)
+        if cache_w:
             self.mega_big_k = launcher(engine.build_kernel, d, **key, bcm1=0, bcm2=1)
-        # the main path's combine-dedup kernels (Layer.combine_dedup), picked per call
+        # the dedup kernels (Layer.dedup), picked per call
         self.dedup_k = self.dedup_big_k = None
-        if L.combine_dedup and kind == "main":
-            dedup = {**key, "combine_dedup": True}
-            self.dedup_k = launcher(engine.build_kernel, d, **dedup)
-            self.dedup_big_k = launcher(engine.build_kernel, d, **dedup, bcm1=0, bcm2=1)
+        if L.dedup:
+            dedup = {**key, "combine_dedup": True, "dispatch_dedup": True}
+            self.dedup_k = self.dedup_big_k = launcher(engine.build_kernel, d, **dedup)
+            if cache_w:
+                self.dedup_big_k = launcher(
+                    engine.build_kernel, d, **dedup, bcm1=0, bcm2=1
+                )
         # persistent: about one workgroup per CU
         self.grid = min(L.cus, mega_grid(H, I, S, bm, PRODUCERS))
 
-    def forward(
-        self, x, ids, wts, W, x_scale=None, main_only=False, combine_dedup=False
-    ):
+    def forward(self, x, ids, wts, W, x_scale=None, main_only=False, dedup=False):
         """x bf16 [T, H] (or fp8 with ``x_scale``, [T, x_groups]), ids int32 / wts f32
         [T, topk] -> bf16 [T, H], a view of the output buffer (valid until the next
-        call); ``main_only``: the hybrid path runs main tasks only; ``combine_dedup``:
-        the main path's combine-dedup kernel (built with Layer.combine_dedup)."""
+        call); ``main_only``: the hybrid path runs main tasks only; ``dedup``: the dedup
+        kernels (built with Layer.dedup; every rank's call must agree)."""
         L, T, H = self.layer, x.shape[0], self.layer.model_dim
         quant = x_scale is None
         if quant:
@@ -378,8 +396,10 @@ class ExtendRuntime:
         routes = T * L.topk
         a = {**self.args, "pTopkIds": ids, "num_routes": routes}
         a["main_only"] = int(main_only)
+        if dedup:
+            assert self.dedup_k is not None, "built without dedup"
         launch_named(self.prep_k, a)
-        launch_named(self.plan_k, a)
+        launch_named(self.plan_dedup_k if dedup else self.plan_k, a)
         call = {
             "pX": x8,
             "pXScale": xs,
@@ -393,8 +413,7 @@ class ExtendRuntime:
             "num_tokens": T,
             "i32_grid": self.grid,
         }
-        if combine_dedup:
-            assert self.dedup_k is not None, "built without combine_dedup"
+        if dedup:
             mega = self.dedup_big_k if T >= self.big_tokens else self.dedup_k
         else:
             mega = self.mega_big_k if T >= self.big_tokens else self.mega_k
