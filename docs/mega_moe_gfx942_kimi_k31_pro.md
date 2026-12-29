@@ -567,6 +567,8 @@ Kimi-K3.1-Pro：
   从 2 增至 4。
 - 去重后，两卡 prefill 时 main 比 hybrid 最多快 6%：EP4 8192，8192，2，2 为 3049 vs 3221；EP8 Kimi
   2 卡 8192 为 3516 vs 3751。policy 在这些用例走 hybrid；去重时可单独调 `hybrid_main_pct`。
-- EP4 8192 行以上 SDMA 仍快 8–11%，可考虑两者结合：SDMA 只搬去重后的 x 与 pool。
+- EP4 每卡 8192 行以上，SDMA 仍快 8–11%。SDMA 的交换本身也去重（每个 (token, 卡) 一份 x、一行和），
+  两者跨卡字节相同，这部分差距来自拷贝引擎（搬运不占 CU、与 GEMM 重叠）。总结与分析见
+  [mega_moe_gfx942_dedup_vs_sdma.md](mega_moe_gfx942_dedup_vs_sdma.md)。
 - `dedup_pct` 只用合成的 uniform 路由定过，需在 sglang 接入后用真实专家分布再调。
 - MI300X / MI308X 未测。
